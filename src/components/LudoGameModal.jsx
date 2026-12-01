@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Trophy, RotateCcw, Share2, Users, Bot, Handshake } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -213,6 +213,7 @@ export default function LudoGameModal({
   const [scores, setScores] = useState(gameState?.scores || { H: 0, A: 0 });
   const [betAmount, setBetAmount] = useState(gameState?.betAmount ?? 2.0);
   const [tokensToWin, setTokensToWin] = useState(2); // 2 tokens for quick mobile match
+  const botRewardSentRef = useRef(false);
 
   const isCurrentAdmin = (role === 'parent' || role === 'admin');
   const myPlayerKey = isCurrentAdmin ? 'H' : 'A';
@@ -496,13 +497,17 @@ export default function LudoGameModal({
     setStatusMsg(actionText);
     setMovableTokens([]);
 
-    if (playMode === 'bot' && winDeclared === myPlayerKey) {
-      emitGameAction({
+    if (playMode === 'bot' && winDeclared === myPlayerKey && !botRewardSentRef.current) {
+      botRewardSentRef.current = true;
+      const rewardPayload = {
         type: 'BOT_WIN_REWARD',
         gameId: 'ludo',
+        rewardId: `ludo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         winnerRole: role,
         playerName: myName
-      });
+      };
+      if (onAction) onAction(rewardPayload);
+      else if (socketRef?.current) socketRef.current.emit('couple_game_bot_win', rewardPayload);
     }
 
     emitGameAction({
@@ -520,9 +525,11 @@ export default function LudoGameModal({
 
   // Reset match
   const handleResetGame = (targetMode = playMode) => {
+    const mode = typeof targetMode === 'string' ? targetMode : playMode;
+    botRewardSentRef.current = false;
     const freshTokens = { H: [-1, -1, -1, -1], A: [-1, -1, -1, -1] };
     setTokens(freshTokens);
-    const startTurn = targetMode === 'bot' ? myPlayerKey : 'H';
+    const startTurn = mode === 'bot' ? myPlayerKey : 'H';
     setTurn(startTurn);
     setDiceVal(6);
     setWinner(null);

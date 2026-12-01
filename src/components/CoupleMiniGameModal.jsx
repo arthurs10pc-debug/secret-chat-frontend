@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { X, Trophy, RotateCcw, Coins, Share2, Users, Bot, Handshake } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -24,6 +24,7 @@ export default function CoupleMiniGameModal({
   const [localWinner, setLocalWinner] = useState(null);
   const [localIsDraw, setLocalIsDraw] = useState(false);
   const [localScores, setLocalScores] = useState({ H: 0, A: 0 });
+  const botRewardSentRef = useRef(false);
 
   const board = playMode === 'online' ? (gameState?.board || Array(9).fill(null)) : localBoard;
   const turn = playMode === 'online' ? (gameState?.turn || 'H') : localTurn;
@@ -131,15 +132,17 @@ export default function CoupleMiniGameModal({
       if (winResult && winResult !== 'DRAW') {
         setLocalWinner(winResult);
         setLocalScores((prev) => ({ ...prev, [winResult]: (prev[winResult] || 0) + 1 }));
-        if (playMode === 'bot' && winResult === mySymbol) {
+        if (playMode === 'bot' && winResult === mySymbol && !botRewardSentRef.current) {
+          botRewardSentRef.current = true;
           const rewardPayload = {
             type: 'BOT_WIN_REWARD',
             gameId: 'tictactoe',
+            rewardId: `xo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             winnerRole: role,
             playerName: myLabel
           };
           if (onAction) onAction(rewardPayload);
-          else if (socketRef?.current) socketRef.current.emit('couple_game_action', rewardPayload);
+          else if (socketRef?.current) socketRef.current.emit('couple_game_bot_win', rewardPayload);
         }
       } else if (winResult === 'DRAW') {
         setLocalIsDraw(true);
@@ -212,6 +215,7 @@ export default function CoupleMiniGameModal({
   };
 
   const handleResetGame = () => {
+    botRewardSentRef.current = false;
     const freshBoard = Array(9).fill(null);
     if (playMode !== 'online') {
       setLocalBoard(freshBoard);
@@ -240,6 +244,7 @@ export default function CoupleMiniGameModal({
   };
 
   const handleSwitchMode = (mode) => {
+    botRewardSentRef.current = false;
     setPlayMode(mode);
     setLocalBoard(Array(9).fill(null));
     setLocalTurn(mode === 'bot' ? mySymbol : 'H');
@@ -393,7 +398,7 @@ export default function CoupleMiniGameModal({
                     : '🤖 Bot Won! Zero Balance Deducted — Try Again!')
                 : playMode === 'pass'
                 ? `🏆 ${winner === 'H' ? 'Darsh' : activeDoraName} Won!`
-                : `🏆 ${winner === mySymbol ? 'You Won!' : `${oppLabel} Won!`} (+₹${betAmount.toFixed(2)} Pot Awarded)`)
+                : `🏆 ${winner === mySymbol ? 'You Won!' : `${oppLabel} Won!`} (+₹${Number(betAmount || 0).toFixed(2)} Pot Awarded)`)
             : (gameStatus === 'DRAW'
                 ? '🤝 Match Tied! Zero Loss.'
                 : (playMode === 'pass'

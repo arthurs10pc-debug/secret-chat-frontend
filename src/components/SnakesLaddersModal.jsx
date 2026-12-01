@@ -140,7 +140,8 @@ export default function SnakesLaddersModal({
   role,
   activeDoraName,
   onSendChatInvite,
-  gameState
+  gameState,
+  onAction
 }) {
   const isCurrentAdmin = (role === 'parent' || role === 'admin');
   const myPlayerKey = isCurrentAdmin ? 'H' : 'A';
@@ -168,6 +169,7 @@ export default function SnakesLaddersModal({
   const [soundEnabled, setSoundEnabled] = useState(true);
 
   const rollAudioRef = useRef(null);
+  const botRewardSentRef = useRef(false);
 
   // Sync state from server authoritative broadcast
   useEffect(() => {
@@ -281,7 +283,7 @@ export default function SnakesLaddersModal({
     // Check WIN condition (Reached 100)
     if (currentPos === 100) {
       playSoundEffect('win');
-      confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } });
+      try { confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } }); } catch (e) {}
       setWinner(playerKey);
       const isHumanBotWin = gameMode === 'bot' && playerKey === myPlayerKey;
       const isBotWin = gameMode === 'bot' && playerKey !== myPlayerKey;
@@ -298,13 +300,17 @@ export default function SnakesLaddersModal({
       };
       setScores(updatedScores);
 
-      if (isHumanBotWin && socketRef?.current) {
-        socketRef.current.emit('couple_game_action', {
+      if (isHumanBotWin && !botRewardSentRef.current) {
+        botRewardSentRef.current = true;
+        const rewardPayload = {
           type: 'BOT_WIN_REWARD',
           gameId: 'snakes',
+          rewardId: `snakes_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           winnerRole: role,
           playerName: myName
-        });
+        };
+        if (onAction) onAction(rewardPayload);
+        else if (socketRef?.current) socketRef.current.emit('couple_game_bot_win', rewardPayload);
       }
 
       broadcastState({
@@ -395,6 +401,7 @@ export default function SnakesLaddersModal({
   // Reset Match
   const handleResetGame = (targetMode) => {
     const mode = typeof targetMode === 'string' ? targetMode : gameMode;
+    botRewardSentRef.current = false;
     const initPlayers = {
       H: { position: 0, name: mode === 'bot' && myPlayerKey !== 'H' ? 'Bot' : 'Darsh', color: 'red' },
       A: { position: 0, name: mode === 'bot' && myPlayerKey !== 'A' ? 'Bot' : (activeDoraName || 'Dora'), color: 'blue' }

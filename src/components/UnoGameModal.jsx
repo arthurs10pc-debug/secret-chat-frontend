@@ -180,6 +180,7 @@ export default function UnoGameModal({
   const lastHandledEventTsRef = useRef(0);
   const audioBankRef = useRef({});
   const botTimerRef = useRef(null);
+  const botRewardSentRef = useRef(false);
 
   // Preload all 10 authentic UNO MP3 sounds once
   useEffect(() => {
@@ -370,15 +371,17 @@ export default function UnoGameModal({
       if (nextState.lastEvent) {
         handleEventEffects(nextState.lastEvent, nextState.winner);
       }
-      if (playMode === 'bot' && actionType === 'MATCH_FINISH' && nextState.winner === myId) {
+      if (playMode === 'bot' && actionType === 'MATCH_FINISH' && nextState.winner === myId && !botRewardSentRef.current) {
+        botRewardSentRef.current = true;
         const rewardPayload = {
           type: 'BOT_WIN_REWARD',
           gameId: 'uno',
+          rewardId: `uno_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           winnerRole: role,
           playerName: getPlayerLabel(myId)
         };
         if (onAction) onAction(rewardPayload);
-        else if (socketRef?.current) socketRef.current.emit('couple_game_action', rewardPayload);
+        else if (socketRef?.current) socketRef.current.emit('couple_game_bot_win', rewardPayload);
       }
     }
   }, [playMode, myId, role, onAction, socketRef, handleEventEffects, getPlayerLabel]);
@@ -677,8 +680,13 @@ export default function UnoGameModal({
     handlePressUnoButton
   ]);
 
-  const handleResetMatch = (newBet = activeState.betAmount) => {
+  const handleResetMatch = (newBet = activeState.betAmount, modeOverride = playMode) => {
+    botRewardSentRef.current = false;
     const fresh = buildInitialUnoDeal(activeState.scores || { H: 0, A: 0 }, newBet);
+    if (modeOverride === 'bot') {
+      fresh.turn = myId;
+      fresh.statusMsg = `Bot match ready! ${isCurrentAdmin ? 'Darsh' : (activeDoraName || 'Dora')} plays first.`;
+    }
     commitState(fresh, 'RESET');
   };
 
@@ -792,7 +800,18 @@ export default function UnoGameModal({
               <button
                 key={id}
                 type="button"
-                onClick={() => setPlayMode(id)}
+                onClick={() => {
+                  setPlayMode(id);
+                  if (id !== 'online') {
+                    botRewardSentRef.current = false;
+                    const fresh = buildInitialUnoDeal({ H: 0, A: 0 }, 2.0);
+                    if (id === 'bot') {
+                      fresh.turn = myId;
+                      fresh.statusMsg = `Bot match ready! ${isCurrentAdmin ? 'Darsh' : (activeDoraName || 'Dora')} plays first.`;
+                    }
+                    setLocalGame(fresh);
+                  }
+                }}
                 className={`flex items-center gap-1 px-2 py-1 rounded-lg font-bold transition-all cursor-pointer ${
                   playMode === id
                     ? 'bg-gradient-to-r from-red-500 to-amber-500 text-black shadow'

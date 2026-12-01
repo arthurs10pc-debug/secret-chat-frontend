@@ -645,31 +645,11 @@ export default function App() {
     return 0;
   }, [loveLedger, getNetLedgerBalance, adminLoveBalance, isLegacyMockEntry]);
 
-  // Synchronize loveBalance and adminLoveBalance state with pure mathematical ledger totals
+  // Synchronize loveBalance and adminLoveBalance cache with authoritative ledger totals (never push client cache over server)
   useEffect(() => {
     setLoveBalance(doraNetBalance);
     try { localStorage.setItem('stealth_love_balance', doraNetBalance.toString()); } catch(e) {}
-    const myRole = roleRef.current || role || localStorage.getItem('stealth_role');
-    const myEmail = (googleUser?.email || localStorage.getItem('stealth_user_email') || '').toLowerCase().trim();
-    if (myRole !== 'parent' && myEmail && myEmail !== 'dora@gmail.com') {
-      if (socketRef.current) {
-        socketRef.current.emit('user_sync_state', {
-          email: myEmail,
-          loveBalance: doraNetBalance,
-          loveLedger: loveLedger
-        });
-      }
-      fetch(`${BACKEND_URL}/api/user/sync-state`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: myEmail,
-          loveBalance: doraNetBalance,
-          loveLedger: loveLedger
-        })
-      }).catch(() => {});
-    }
-  }, [doraNetBalance, role, googleUser?.email, loveLedger]);
+  }, [doraNetBalance]);
 
   useEffect(() => {
     setAdminLoveBalance(adminNetBalance);
@@ -6348,19 +6328,27 @@ export default function App() {
         try { localStorage.setItem('stealth_admin_love_balance', serverAdminLoveBal.toString()); } catch(e) {}
       }
       if (Array.isArray(data.loveLedger)) {
-        const activeDelTxs = Array.isArray(data.deletedTransactionIds)
-          ? data.deletedTransactionIds
-          : JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
+        let activeDelTxs = [];
+        try {
+          activeDelTxs = Array.isArray(data.deletedTransactionIds)
+            ? data.deletedTransactionIds
+            : JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
+          if (!Array.isArray(activeDelTxs)) activeDelTxs = [];
+        } catch(e) {
+          activeDelTxs = [];
+        }
         const cleanLedger = data.loveLedger.filter(e => e && !activeDelTxs.includes(e.id) && !isLegacyMockEntry(e));
         setLoveLedger(cleanLedger);
         try { localStorage.setItem('stealth_love_ledger', JSON.stringify(cleanLedger)); } catch(e) {}
         if (cleanLedger.length === 0) {
-          setLoveBalance(0);
-          setAdminLoveBalance(0);
-          try {
-            localStorage.setItem('stealth_love_balance', '0');
-            localStorage.setItem('stealth_admin_love_balance', '0');
-          } catch(e) {}
+          if (serverLoveBal === null) {
+            setLoveBalance(0);
+            try { localStorage.setItem('stealth_love_balance', '0'); } catch(e) {}
+          }
+          if (serverAdminLoveBal === null) {
+            setAdminLoveBalance(0);
+            try { localStorage.setItem('stealth_admin_love_balance', '0'); } catch(e) {}
+          }
         }
       }
       if (Array.isArray(data.wishRequests)) {
@@ -7015,6 +7003,17 @@ export default function App() {
 
   const handleGameAction = useCallback((payload) => {
     if (!payload) return;
+    if (payload.type === 'BOT_WIN_REWARD') {
+      if (socketRef.current) {
+        const activeEmail = (googleUser?.email || localStorage.getItem('stealth_user_email') || '').toLowerCase().trim();
+        socketRef.current.emit('couple_game_bot_win', {
+          ...payload,
+          winnerRole: payload.winnerRole || roleRef.current || role || 'user',
+          winnerEmail: payload.winnerEmail || activeEmail
+        });
+      }
+      return;
+    }
     const targetGame = payload.gameId || (payload.hands ? 'uno' : (payload.players ? 'snakes' : (payload.board ? 'tictactoe' : 'ludo')));
     if (targetGame === 'tictactoe') {
       setTictactoeState(prev => ({
@@ -7048,7 +7047,7 @@ export default function App() {
       socketRef.current.emit('couple_game_action', payload);
       socketRef.current.emit('arcade_game_action', payload);
     }
-  }, []);
+  }, [googleUser?.email, role]);
 
   const downloadFullChatPDF = async () => {
     try {
@@ -13548,6 +13547,7 @@ export default function App() {
           activeDoraName={activeDoraName}
           onSendChatInvite={handleSendChatGameInvite}
           gameState={snakesGameState}
+          onAction={handleGameAction}
         />
 
         {/* 2-PLAYER LIVE UNO ROYALE MODAL */}
