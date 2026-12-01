@@ -13540,19 +13540,6 @@ export default function App() {
           setBuddyIntervalMinutes={setBuddyIntervalMinutes}
         />
 
-        {/* ANIMATED SCREEN MASCOT (HYDRATION WATER / TABLET BUDDY) - BOTH DARSH & DORA */}
-        <AnimatedScreenBuddy
-          isActive={isBuddyActive}
-          role={role}
-          reminderType={buddyType}
-          customMessage={buddyMessage}
-          onSnooze={(mins = 10) => {
-            setIsBuddyActive(false);
-            setTimeout(() => setIsBuddyActive(true), mins * 60 * 1000);
-          }}
-          onDismiss={() => setIsBuddyActive(false)}
-        />
-
         {/* PERSISTENT INVISIBLE SYNC AUDIO STREAM CONTAINER (ALWAYS VIEWPORT MOUNTED, PURE AUDIO NO VIDEO) */}
         <div 
           aria-hidden="true"
@@ -13564,6 +13551,21 @@ export default function App() {
         </Suspense>
 
       </main>
+
+        {/* ANIMATED SCREEN MASCOT (TOP-LEVEL OUTSIDE MAIN SO IT APPEARS ON BOTH WHATSAPP & STEALTH VIEWS) */}
+        <Suspense fallback={null}>
+          <AnimatedScreenBuddy
+            isActive={isBuddyActive}
+            role={role}
+            reminderType={buddyType}
+            customMessage={buddyMessage}
+            onSnooze={(mins = 10) => {
+              setIsBuddyActive(false);
+              setTimeout(() => setIsBuddyActive(true), mins * 60 * 1000);
+            }}
+            onDismiss={() => setIsBuddyActive(false)}
+          />
+        </Suspense>
 
         {/* LAZY LOADED MODALS OUTSIDE MAIN */}
         <Suspense fallback={null}>

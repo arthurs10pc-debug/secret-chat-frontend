@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Droplets, Clock, Pill } from 'lucide-react';
+import { Droplets, Clock, Pill, Volume2 } from 'lucide-react';
 
 export default function AnimatedScreenBuddy({
   isActive,
@@ -13,6 +13,7 @@ export default function AnimatedScreenBuddy({
   const [stage, setStage] = useState('closed');
   const [cloudVisible, setCloudVisible] = useState(false);
   const [showSnoozeOptions, setShowSnoozeOptions] = useState(false);
+  const [needsSoundTap, setNeedsSoundTap] = useState(false);
 
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -207,7 +208,6 @@ export default function AnimatedScreenBuddy({
       if (y < targetH - 1) enqueue(idx + targetW);
     }
 
-    // Gemini sparkle watermark sits in bottom-right corner (~87%-100% X, ~74%-100% Y)
     const wmX = Math.floor(targetW * 0.87);
     const wmY = Math.floor(targetH * 0.74);
     const t = video.currentTime;
@@ -228,7 +228,6 @@ export default function AnimatedScreenBuddy({
           data[p + 3] = 0;
           continue;
         }
-        // Even while girl walks near edge (t<=1.05 or t>=7.95), erase neutral gray sparkle pixels while keeping colorful dupatta
         const r = data[p], g = data[p + 1], b = data[p + 2];
         const maxCh = Math.max(r, g, b);
         const minCh = Math.min(r, g, b);
@@ -268,6 +267,7 @@ export default function AnimatedScreenBuddy({
       setStage('closed');
       setCloudVisible(false);
       setShowSnoozeOptions(false);
+      setNeedsSoundTap(false);
       spokenRef.current = false;
       return;
     }
@@ -280,6 +280,7 @@ export default function AnimatedScreenBuddy({
     setStage('entering');
     setCloudVisible(false);
     setShowSnoozeOptions(false);
+    setNeedsSoundTap(false);
     video.currentTime = 0;
     video.muted = false;
 
@@ -287,8 +288,12 @@ export default function AnimatedScreenBuddy({
       try {
         await video.play();
       } catch (err) {
+        // Remote device (e.g. Dora without click gesture): start muted immediately so animation always appears cleanly!
         video.muted = true;
-        try { await video.play(); } catch (e) {}
+        setNeedsSoundTap(true);
+        try {
+          await video.play();
+        } catch (e) {}
       }
     };
     startPlayback();
@@ -301,7 +306,6 @@ export default function AnimatedScreenBuddy({
         setCloudVisible((prev) => (prev ? prev : true));
       }
 
-      // Medicine mode: preserve walking footsteps & chime (0-2.1s), then mute water speech & speak tablet prompt
       if (isMedicine && phaseRef.current === 'entering') {
         if (video.currentTime >= 2.15 && !spokenRef.current) {
           spokenRef.current = true;
@@ -313,7 +317,6 @@ export default function AnimatedScreenBuddy({
         }
       }
 
-      // Pause cleanly at 4.88s so "Hi! It is time to drink water!" finishes 100% without getting cut off
       if (phaseRef.current === 'entering' && video.currentTime >= 4.88) {
         video.pause();
         phaseRef.current = 'waiting_input';
@@ -344,6 +347,7 @@ export default function AnimatedScreenBuddy({
       setStage('confirming');
       setCloudVisible(false);
       setShowSnoozeOptions(false);
+      setNeedsSoundTap(false);
       try {
         video.muted = isMedicine;
         video.currentTime = isMedicine ? 6.95 : 5.42;
@@ -360,6 +364,7 @@ export default function AnimatedScreenBuddy({
     const video = videoRef.current;
     setCloudVisible(false);
     setShowSnoozeOptions(false);
+    setNeedsSoundTap(false);
     if (video) {
       phaseRef.current = 'exiting';
       setStage('exiting');
@@ -367,7 +372,10 @@ export default function AnimatedScreenBuddy({
         video.muted = false;
         video.currentTime = 6.95;
         video.dataset.snoozeMins = String(mins);
-        video.play().catch(() => {});
+        video.play().catch(() => {
+          video.muted = true;
+          video.play().catch(() => {});
+        });
       } catch (e) {
         if (onSnooze) onSnooze(mins);
         else if (onDismiss) onDismiss();
@@ -396,22 +404,25 @@ export default function AnimatedScreenBuddy({
       : "It's time to drink water!";
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-end overflow-hidden select-none pointer-events-auto"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          phaseRef.current = 'closed';
-          setStage('closed');
-          if (onDismiss) onDismiss();
-        }
-      }}
-    >
+    /* Strict pointer-events-none overlay + z-[9999999] so clicking/typing in chat NEVER interrupts or dismisses the reminder! */
+    <div className="fixed inset-0 z-[9999999] flex items-end justify-end overflow-hidden select-none pointer-events-none">
+      {/* Mounted in viewport (never display:none) so mobile Chrome/iOS Safari always decodes video frames onto canvas */}
       <video
         ref={videoRef}
         src="/buddy_girl_video.mp4"
         playsInline
         preload="auto"
-        className="hidden"
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          width: '2px',
+          height: '2px',
+          opacity: 0.001,
+          pointerEvents: 'none',
+          bottom: 0,
+          right: 0,
+          zIndex: -1
+        }}
         onEnded={() => {
           const wasSnooze = phaseRef.current === 'exiting';
           const snoozeMins = Number(videoRef.current?.dataset?.snoozeMins || 10);
@@ -422,16 +433,34 @@ export default function AnimatedScreenBuddy({
         }}
       />
 
-      {/* Right-Side Bottom Stage (Appears right above laptop's bottom-right time/clock!) */}
-      <div className="relative pointer-events-auto w-[96vw] max-w-[680px] aspect-video flex items-end justify-end sm:mr-2 mb-0.5">
+      {/* Right-Side Bottom Stage above laptop bottom-right clock */}
+      <div className="relative pointer-events-none w-[96vw] max-w-[680px] aspect-video flex items-end justify-end sm:mr-2 mb-0.5">
         <canvas
           ref={canvasRef}
-          className="w-full h-full object-contain object-right-bottom drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+          className="w-full h-full object-contain object-right-bottom drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)] pointer-events-none"
         />
+
+        {/* If remote browser blocked unmuted autoplay on Dora's side, show unobtrusive tap-for-sound button */}
+        {needsSoundTap && stage === 'entering' && !isMedicine && (
+          <button
+            type="button"
+            onClick={() => {
+              if (videoRef.current) {
+                videoRef.current.muted = false;
+                videoRef.current.play().catch(() => {});
+              }
+              setNeedsSoundTap(false);
+            }}
+            className="pointer-events-auto absolute bottom-4 right-4 bg-black/75 hover:bg-black text-cyan-300 border border-cyan-400/50 text-xs font-bold px-3 py-1.5 rounded-full shadow-lg flex items-center gap-1.5 cursor-pointer animate-pulse z-50"
+          >
+            <Volume2 size={14} />
+            <span>Tap Sound</span>
+          </button>
+        )}
 
         {/* CUSTOM TEXT OR TABLET/MEDICINE OVERLAY ON THE CLOUD WHEN APPLICABLE */}
         {(stage === 'waiting_input' || (stage === 'entering' && cloudVisible)) && showCustomOverlayCloud && (
-          <div className="absolute left-[46%] top-[27%] w-[44%] min-h-[34%] bg-white rounded-[28px] shadow-md px-3 py-2.5 flex flex-col items-center justify-center text-center gap-2 z-30 border border-slate-100 animate-in zoom-in-95 duration-150">
+          <div className="pointer-events-auto absolute left-[46%] top-[27%] w-[44%] min-h-[34%] bg-white rounded-[28px] shadow-md px-3 py-2.5 flex flex-col items-center justify-center text-center gap-2 z-30 border border-slate-100 animate-in zoom-in-95 duration-150">
             <div className="text-xl leading-none">
               {isMedicine ? <Pill className="w-6 h-6 text-rose-500 mx-auto" /> : '💧'}
             </div>
@@ -459,7 +488,7 @@ export default function AnimatedScreenBuddy({
           </div>
         )}
 
-        {/* Transparent Interactive Hotspots aligned directly over Video Cloud's "I drank water" & "Snooze" buttons */}
+        {/* Interactive Hotspots over Video Cloud's "I drank water" & "Snooze" buttons */}
         {stage === 'waiting_input' && !showCustomOverlayCloud && (
           <>
             <button
@@ -467,21 +496,21 @@ export default function AnimatedScreenBuddy({
               onClick={handleDrinkOrDone}
               aria-label="I drank water"
               title="I drank water"
-              className="absolute left-[54%] top-[47%] w-[18%] h-[16%] rounded-full cursor-pointer hover:bg-cyan-400/15 active:scale-95 transition-all z-40"
+              className="pointer-events-auto absolute left-[54%] top-[47%] w-[18%] h-[16%] rounded-full cursor-pointer hover:bg-cyan-400/15 active:scale-95 transition-all z-40"
             />
             <button
               type="button"
               onClick={handleSnoozeClick}
               aria-label="Snooze"
               title="Snooze"
-              className="absolute left-[72%] top-[47%] w-[16%] h-[16%] rounded-full cursor-pointer hover:bg-slate-400/20 active:scale-95 transition-all z-40"
+              className="pointer-events-auto absolute left-[72%] top-[47%] w-[16%] h-[16%] rounded-full cursor-pointer hover:bg-slate-400/20 active:scale-95 transition-all z-40"
             />
           </>
         )}
 
-        {/* Crisp Interactive Action Pills + Admin-Only 1m / 2m / 5m Snooze Options */}
+        {/* Action Pills + Admin-Only 1m / 2m / 5m Snooze Options */}
         {stage === 'waiting_input' && (
-          <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2 z-50">
+          <div className="pointer-events-auto absolute bottom-3 right-3 flex flex-col items-end gap-2 z-50">
             {showSnoozeOptions && isAdmin && (
               <div className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-2.5 py-1.5 shadow-xl flex items-center gap-1.5 animate-in zoom-in-95 duration-150">
                 {[1, 2, 5].map((m) => (
