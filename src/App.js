@@ -1192,30 +1192,56 @@ export default function App() {
   const [scheduledJobs, setScheduledJobs] = useState([]);
   const [incomingAlert, setIncomingAlert] = useState(null);
 
-  // Animated Screen Mascot (Hydration Water / Tablet Buddy) - Testing Mode (Admin Only)
+  // Animated Screen Mascot (Hydration Water / Tablet Buddy) - Synced Both Sides (Darsh + Dora)
   const [isBuddyActive, setIsBuddyActive] = useState(false);
   const [buddyMessage, setBuddyMessage] = useState('');
   const [buddyType, setBuddyType] = useState('water');
   const [buddyIntervalMinutes, setBuddyIntervalMinutes] = useState(0);
+  const lastBuddyTriggerIdRef = useRef('');
 
-  const handleTriggerBuddyTest = (customText = '', type = 'water') => {
-    setBuddyMessage(customText || '');
-    setBuddyType(type || 'water');
+  const handleTriggerBuddyTest = useCallback((customText = '', type = 'water') => {
+    const cleanMsg = typeof customText === 'string' ? customText.trim() : '';
+    const cleanType = type === 'medicine' ? 'medicine' : 'water';
+    const triggerId = 'buddy_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    lastBuddyTriggerIdRef.current = triggerId;
+
+    setBuddyMessage(cleanMsg);
+    setBuddyType(cleanType);
     setIsBuddyActive(false);
     setTimeout(() => {
       setIsBuddyActive(true);
-    }, 100);
-  };
+    }, 80);
 
-  useEffect(() => {
-    if (!buddyIntervalMinutes || buddyIntervalMinutes <= 0 || role !== 'parent') return;
-    const intervalMs = buddyIntervalMinutes * 60 * 1000;
-    const timer = setInterval(() => {
-      setIsBuddyActive(false);
-      setTimeout(() => setIsBuddyActive(true), 150);
-    }, intervalMs);
-    return () => clearInterval(timer);
-  }, [buddyIntervalMinutes, role]);
+    const payload = {
+      room: GLOBAL_ROOM,
+      triggerId,
+      reminderType: cleanType,
+      customMessage: cleanMsg,
+      senderRole: roleRef.current || role || 'parent'
+    };
+
+    let sent = false;
+    const sendViaRest = () => {
+      if (sent) return;
+      sent = true;
+      fetch(`${BACKEND_URL}/api/buddy-reminder/trigger`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).catch(() => {});
+    };
+
+    if (socketRef.current && socketRef.current.connected) {
+      const timer = setTimeout(sendViaRest, 2000);
+      socketRef.current.emit('buddy_reminder_trigger', payload, (ack) => {
+        clearTimeout(timer);
+        if (ack && ack.success) sent = true;
+        else sendViaRest();
+      });
+    } else {
+      sendViaRest();
+    }
+  }, [role]);
 
   const [activeViewImage, setActiveViewImage] = useState(null);
   const [archivedImages, setArchivedImages] = useState(() => {
@@ -6046,6 +6072,26 @@ export default function App() {
       playReceiveSound();
     });
 
+    socketRef.current.on('buddy_reminder_broadcast', (data) => {
+      if (!data) return;
+      if (data.triggerId && data.triggerId === lastBuddyTriggerIdRef.current) {
+        return; // Already triggered optimistically on sender's screen
+      }
+      if (data.triggerId) lastBuddyTriggerIdRef.current = data.triggerId;
+      setBuddyType(data.reminderType === 'medicine' ? 'medicine' : 'water');
+      setBuddyMessage(data.customMessage || '');
+      setIsBuddyActive(false);
+      setTimeout(() => {
+        setIsBuddyActive(true);
+      }, 80);
+    });
+
+    socketRef.current.on('buddy_schedule_status', (data) => {
+      if (data && typeof data.intervalMinutes === 'number') {
+        setBuddyIntervalMinutes(data.intervalMinutes);
+      }
+    });
+
     socketRef.current.on('parent_bubble_pop_notify', () => {
       if (localStorage.getItem('stealth_role') === 'parent') {
         playBubblePopSound();
@@ -7625,21 +7671,24 @@ export default function App() {
     }
   };
 
-  const handleScheduleAlertSubmit = (e) => {
-    e.preventDefault();
-    if (!schedMsg.trim() || (!schedTime1 && !schedTime2)) {
-      alert("Please enter message and at least 1 schedule time.");
+  const handleScheduleAlertSubmit = (e, opts = {}) => {
+    if (e && e.preventDefault) e.preventDefault();
+    const { reminderType = 'water', customMessage = '' } = opts || {};
+    const finalMsg = (customMessage || schedMsg || '').trim();
+    if (!schedTime1 && !schedTime2) {
+      alert("Please select at least 1 schedule time.");
       return;
     }
 
     if (socketRef.current) {
-      socketRef.current.emit('schedule_bubble_alert', {
+      socketRef.current.emit('buddy_reminder_schedule', {
         room: GLOBAL_ROOM,
-        text: schedMsg.trim(),
+        reminderType,
+        customMessage: finalMsg,
         time1: schedTime1,
-        time2: schedTime2
+        time2: schedTime2,
+        senderRole: roleRef.current || role || 'parent'
       });
-      alert("Bubble Alert scheduled successfully!");
       setSchedMsg('');
       setSchedTime1('');
       setSchedTime2('');
@@ -13491,20 +13540,18 @@ export default function App() {
           setBuddyIntervalMinutes={setBuddyIntervalMinutes}
         />
 
-        {/* ANIMATED SCREEN MASCOT (HYDRATION WATER / TABLET BUDDY) - STRICTLY ADMIN TESTING ONLY */}
-        {role === 'parent' && (
-          <AnimatedScreenBuddy
-            isActive={isBuddyActive}
-            role={role}
-            reminderType={buddyType}
-            customMessage={buddyMessage}
-            onSnooze={(mins = 10) => {
-              setIsBuddyActive(false);
-              setTimeout(() => setIsBuddyActive(true), mins * 60 * 1000);
-            }}
-            onDismiss={() => setIsBuddyActive(false)}
-          />
-        )}
+        {/* ANIMATED SCREEN MASCOT (HYDRATION WATER / TABLET BUDDY) - BOTH DARSH & DORA */}
+        <AnimatedScreenBuddy
+          isActive={isBuddyActive}
+          role={role}
+          reminderType={buddyType}
+          customMessage={buddyMessage}
+          onSnooze={(mins = 10) => {
+            setIsBuddyActive(false);
+            setTimeout(() => setIsBuddyActive(true), mins * 60 * 1000);
+          }}
+          onDismiss={() => setIsBuddyActive(false)}
+        />
 
         {/* PERSISTENT INVISIBLE SYNC AUDIO STREAM CONTAINER (ALWAYS VIEWPORT MOUNTED, PURE AUDIO NO VIDEO) */}
         <div 

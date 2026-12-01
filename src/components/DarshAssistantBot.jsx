@@ -176,7 +176,10 @@ export default function DarshAssistantBot({
               onSubmit={(e) => {
                 e.preventDefault();
                 if (handleScheduleAlertSubmit) {
-                  handleScheduleAlertSubmit(e);
+                  handleScheduleAlertSubmit(e, {
+                    reminderType,
+                    customMessage: (schedMsg || buddyCustomText || '').trim()
+                  });
                 }
               }}
               className="space-y-2.5 text-xs text-left"
@@ -221,18 +224,29 @@ export default function DarshAssistantBot({
                 className="w-full bg-[#1a1a1a] text-xs px-3 py-2 rounded-xl outline-none border border-[#2c2c2c] text-white focus:border-amber-500/50"
               />
 
-              {/* Quick Snooze / Repeat Interval: 1m | 2m | 5m */}
+              {/* Quick Snooze / Repeat Interval: 1m | 2m | 5m (Broadcast to Both Sides) */}
               <div className="flex items-center gap-1.5">
                 {[1, 2, 5].map((mins) => (
                   <button
                     key={mins}
                     type="button"
                     onClick={() => {
-                      if (handleTriggerBuddyTest) {
-                        handleTriggerBuddyTest(buddyCustomText.trim(), reminderType);
-                      }
+                      const nextMins = buddyIntervalMinutes === mins ? 0 : mins;
                       if (setBuddyIntervalMinutes) {
-                        setBuddyIntervalMinutes(buddyIntervalMinutes === mins ? 0 : mins);
+                        setBuddyIntervalMinutes(nextMins);
+                      }
+                      if (socketRef && socketRef.current) {
+                        socketRef.current.emit('buddy_reminder_schedule', {
+                          room: GLOBAL_ROOM,
+                          intervalMinutes: nextMins,
+                          reminderType,
+                          customMessage: (schedMsg || buddyCustomText || '').trim(),
+                          senderRole: 'parent'
+                        });
+                      }
+                      if (nextMins > 0 && handleTriggerBuddyTest) {
+                        handleTriggerBuddyTest((schedMsg || buddyCustomText || '').trim(), reminderType);
+                        setIsBotOpen(false);
                       }
                     }}
                     className={`flex-1 py-1.5 rounded-lg border font-mono text-[11px] font-bold cursor-pointer transition-all ${
@@ -247,7 +261,17 @@ export default function DarshAssistantBot({
                 {buddyIntervalMinutes > 0 && (
                   <button
                     type="button"
-                    onClick={() => setBuddyIntervalMinutes && setBuddyIntervalMinutes(0)}
+                    onClick={() => {
+                      setBuddyIntervalMinutes && setBuddyIntervalMinutes(0);
+                      if (socketRef && socketRef.current) {
+                        socketRef.current.emit('buddy_reminder_schedule', {
+                          room: GLOBAL_ROOM,
+                          intervalMinutes: 0,
+                          reminderType,
+                          senderRole: 'parent'
+                        });
+                      }
+                    }}
                     className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[11px] font-bold cursor-pointer"
                     title="Stop"
                   >
