@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Trophy, RotateCcw, Share2, Sparkles, ShieldCheck } from 'lucide-react';
+import { X, Trophy, RotateCcw, Share2, Users, Bot, Handshake } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 // --- AUTHENTIC 15x15 LUDO BOARD COORDINATES ---
@@ -199,11 +199,12 @@ export default function LudoGameModal({
   gameState,
   onAction
 }) {
+  const [playMode, setPlayMode] = useState('online'); // 'online' | 'bot' | 'pass'
   const [tokens, setTokens] = useState(gameState?.tokens || {
     H: [-1, -1, -1, -1],
     A: [-1, -1, -1, -1]
   });
-  const [turn, setTurn] = useState(gameState?.turn || 'H'); // 'H' (Darsh) | 'A' (Dora)
+  const [turn, setTurn] = useState(gameState?.turn || 'H'); // 'H' (Darsh) | 'A' (Dora/Bot)
   const [diceVal, setDiceVal] = useState(gameState?.dice ?? 6);
   const [isRolling, setIsRolling] = useState(false);
   const [movableTokens, setMovableTokens] = useState([]);
@@ -215,12 +216,14 @@ export default function LudoGameModal({
 
   const isCurrentAdmin = (role === 'parent' || role === 'admin');
   const myPlayerKey = isCurrentAdmin ? 'H' : 'A';
+  const botKey = myPlayerKey === 'H' ? 'A' : 'H';
   const myName = isCurrentAdmin ? 'Darsh' : activeDoraName;
-  const oppName = isCurrentAdmin ? activeDoraName : 'Darsh';
-  const isMyTurn = (turn === myPlayerKey);
+  const oppName = playMode === 'bot' ? 'Ludo Bot 🤖' : (isCurrentAdmin ? activeDoraName : 'Darsh');
+  const isMyTurn = playMode === 'pass' ? !winner : (turn === myPlayerKey);
 
-  // Sync state from root App.js gameState prop instantly
+  // Sync state from root App.js gameState prop instantly (only in Online 2P)
   useEffect(() => {
+    if (playMode !== 'online') return;
     if (gameState) {
       if (gameState.tokens) setTokens({ H: [...gameState.tokens.H], A: [...gameState.tokens.A] });
       if (gameState.turn) setTurn(gameState.turn);
@@ -228,14 +231,14 @@ export default function LudoGameModal({
       if (gameState.statusMsg) setStatusMsg(gameState.statusMsg);
       if (gameState.scores) setScores(gameState.scores);
       if (gameState.betAmount !== undefined) setBetAmount(gameState.betAmount);
-      if (gameState.winner) setWinner(gameState.winner);
+      if (gameState.winner !== undefined) setWinner(gameState.winner);
     }
-  }, [gameState]);
+  }, [gameState, playMode]);
 
   // Authoritative server state synchronization
   useEffect(() => {
     const socket = socketRef?.current;
-    if (!socket || !isOpen) return;
+    if (!socket || !isOpen || playMode !== 'online') return;
 
     socket.emit('couple_game_get_state', { gameId: 'ludo' });
 
@@ -247,7 +250,7 @@ export default function LudoGameModal({
       if (state.statusMsg) setStatusMsg(state.statusMsg);
       if (state.scores) setScores(state.scores);
       if (state.betAmount !== undefined) setBetAmount(state.betAmount);
-      if (state.winner) setWinner(state.winner);
+      if (state.winner !== undefined) setWinner(state.winner);
     };
 
     const handleBroadcast = (data) => {
@@ -280,7 +283,48 @@ export default function LudoGameModal({
       socket.off('couple_game_broadcast', handleBroadcast);
       socket.off('arcade_game_action_broadcast', handleBroadcast);
     };
-  }, [socketRef, isOpen]);
+  }, [socketRef, isOpen, playMode]);
+
+  // Bot AI Turn Automation
+  useEffect(() => {
+    if (!isOpen || playMode !== 'bot' || winner || isRolling) return;
+    if (turn !== botKey) return;
+
+    if (movableTokens.length > 0) {
+      const moveTimer = setTimeout(() => {
+        let bestIdx = movableTokens[0];
+        let bestScore = -999;
+        movableTokens.forEach((idx) => {
+          const cur = tokens[botKey][idx];
+          const nxt = cur === -1 ? 0 : Math.min(56, cur + diceVal);
+          let sc = nxt;
+          if (nxt === 56) sc += 500;
+          if (cur === -1) sc += 200;
+          if (nxt >= 0 && nxt <= 50) {
+            const gTile = botKey === 'H' ? nxt : (13 + nxt) % 52;
+            const oppK = botKey === 'H' ? 'A' : 'H';
+            const canCapture = (tokens[oppK] || []).some((op) => {
+              if (op < 0 || op > 50) return false;
+              const oTile = oppK === 'H' ? op : (13 + op) % 52;
+              return oTile === gTile;
+            });
+            if (canCapture) sc += 350;
+          }
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestIdx = idx;
+          }
+        });
+        executeMove(botKey, bestIdx, diceVal);
+      }, 650);
+      return () => clearTimeout(moveTimer);
+    }
+
+    const rollTimer = setTimeout(() => {
+      handleRollDice(true);
+    }, 850);
+    return () => clearTimeout(rollTimer);
+  }, [isOpen, playMode, turn, winner, isRolling, movableTokens, botKey, tokens, diceVal]);
 
   // Compute movable tokens for current roll
   const getMovable = (player, roll, currentTokens) => {
@@ -298,16 +342,19 @@ export default function LudoGameModal({
 
   // Helper to emit action to backend and parent
   const emitGameAction = (actionPayload) => {
+    if (playMode !== 'online' && actionPayload.type !== 'BOT_WIN_REWARD') return;
     if (onAction) onAction(actionPayload);
     if (socketRef?.current) {
       socketRef.current.emit('couple_game_action', actionPayload);
-      socketRef.current.emit('arcade_game_action', actionPayload);
+      if (actionPayload.type !== 'BOT_WIN_REWARD') {
+        socketRef.current.emit('arcade_game_action', actionPayload);
+      }
     }
   };
 
   // Roll the dice with rapid rolling shuffle animation and sound
-  const handleRollDice = () => {
-    if (!isMyTurn || isRolling || winner) return;
+  const handleRollDice = (isBotAuto = false) => {
+    if ((!isBotAuto && !isMyTurn) || isRolling || winner || movableTokens.length > 0) return;
 
     setIsRolling(true);
     playAudioEffect('roll');
@@ -328,7 +375,7 @@ export default function LudoGameModal({
       }
 
       const eligible = getMovable(turn, roll, tokens);
-      const activePlayerName = turn === 'H' ? 'Darsh' : activeDoraName;
+      const activePlayerName = (playMode === 'bot' && turn === botKey) ? 'Ludo Bot' : (turn === 'H' ? 'Darsh' : activeDoraName);
 
       if (eligible.length === 0) {
         const nextTurn = turn === 'H' ? 'A' : 'H';
@@ -346,7 +393,7 @@ export default function LudoGameModal({
             dice: roll,
             statusMsg: msg
           });
-        }, 1100);
+        }, 900);
       } else if (eligible.length === 1) {
         setMovableTokens([]);
         setTimeout(() => {
@@ -369,7 +416,7 @@ export default function LudoGameModal({
     let newPos = currentPos;
     let isCapture = false;
     let actionText = '';
-    const playerName = player === 'H' ? 'Darsh' : activeDoraName;
+    const playerName = (playMode === 'bot' && player === botKey) ? 'Ludo Bot' : (player === 'H' ? 'Darsh' : activeDoraName);
 
     if (currentPos === -1) {
       newPos = 0; // Deployed to starting tile
@@ -424,7 +471,13 @@ export default function LudoGameModal({
       setWinner(player);
       playAudioEffect('win');
       try { confetti({ particleCount: 150, spread: 130 }); } catch (e) {}
-      actionText = `🏆 ${playerName} WON LUDO ROYALE! 🎉`;
+      if (playMode === 'bot') {
+        actionText = player === myPlayerKey
+          ? `🏆 ${playerName} BEAT BOT! +1 Love Balance 💖 Earned!`
+          : '🤖 Ludo Bot Won! Zero Balance Deducted — Try Again!';
+      } else {
+        actionText = `🏆 ${playerName} WON LUDO ROYALE! 🎉`;
+      }
     }
 
     // Next turn calculation (Bonus roll on 6 or capture)
@@ -443,6 +496,15 @@ export default function LudoGameModal({
     setStatusMsg(actionText);
     setMovableTokens([]);
 
+    if (playMode === 'bot' && winDeclared === myPlayerKey) {
+      emitGameAction({
+        type: 'BOT_WIN_REWARD',
+        gameId: 'ludo',
+        winnerRole: role,
+        playerName: myName
+      });
+    }
+
     emitGameAction({
       type: winDeclared ? 'MATCH_FINISH' : 'MOVE',
       gameId: 'ludo',
@@ -457,26 +519,43 @@ export default function LudoGameModal({
   };
 
   // Reset match
-  const handleResetGame = () => {
+  const handleResetGame = (targetMode = playMode) => {
     const freshTokens = { H: [-1, -1, -1, -1], A: [-1, -1, -1, -1] };
     setTokens(freshTokens);
-    setTurn('H');
+    const startTurn = targetMode === 'bot' ? myPlayerKey : 'H';
+    setTurn(startTurn);
     setDiceVal(6);
     setWinner(null);
     setMovableTokens([]);
-    const resetMsg = 'Match reset! Darsh rolls first.';
+    const resetMsg = targetMode === 'bot'
+      ? `Bot match ready! ${myName} rolls first.`
+      : 'Match reset! Darsh rolls first.';
     setStatusMsg(resetMsg);
 
-    emitGameAction({
-      type: 'RESET',
-      gameId: 'ludo',
-      tokens: freshTokens,
-      turn: 'H',
-      dice: 6,
-      statusMsg: resetMsg,
-      winner: null,
-      scores
-    });
+    if (targetMode === 'online') {
+      if (onAction) onAction({
+        type: 'RESET',
+        gameId: 'ludo',
+        tokens: freshTokens,
+        turn: 'H',
+        dice: 6,
+        statusMsg: resetMsg,
+        winner: null,
+        scores
+      });
+      if (socketRef?.current) {
+        socketRef.current.emit('couple_game_action', {
+          type: 'RESET',
+          gameId: 'ludo',
+          tokens: freshTokens,
+          turn: 'H',
+          dice: 6,
+          statusMsg: resetMsg,
+          winner: null,
+          scores
+        });
+      }
+    }
   };
 
   const handleSelectBet = (amt) => {
@@ -615,23 +694,27 @@ export default function LudoGameModal({
                   MOBILE LIVE
                 </span>
               </div>
-              <p className="text-[10px] text-gray-400">Darsh (Red) vs {activeDoraName} (Green)</p>
+              <p className="text-[10px] text-gray-400">
+                {playMode === 'bot' ? `${myName} vs Ludo Bot 🤖` : `Darsh (Red) vs ${activeDoraName} (Green)`}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
+            {playMode === 'online' && (
+              <button
+                type="button"
+                onClick={handleSendInviteToChat}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold px-2 py-1 rounded-xl cursor-pointer shadow flex items-center gap-1 active:scale-95 transition-all"
+                title={`Send Ludo Invite to ${oppName} in Chat`}
+              >
+                <Share2 size={12} />
+                <span>Invite</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleSendInviteToChat}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold px-2 py-1 rounded-xl cursor-pointer shadow flex items-center gap-1 active:scale-95 transition-all"
-              title={`Send Ludo Invite to ${oppName} in Chat`}
-            >
-              <Share2 size={12} />
-              <span>Invite</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleResetGame}
+              onClick={() => handleResetGame(playMode)}
               className="bg-[#222] hover:bg-[#333] text-amber-400 p-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all border border-[#333]"
               title="Reset Board"
             >
@@ -647,25 +730,57 @@ export default function LudoGameModal({
           </div>
         </div>
 
+        {/* MODE SELECTOR BAR */}
+        <div className="flex items-center bg-[#18181a] p-1 rounded-xl border border-[#292929] text-[11px] gap-1">
+          {[
+            { id: 'online', label: 'Online 2P', Icon: Users },
+            { id: 'bot', label: 'Vs Bot', Icon: Bot },
+            { id: 'pass', label: 'Pass & Play', Icon: Handshake }
+          ].map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => { setPlayMode(id); handleResetGame(id); }}
+              className={`flex-1 py-1.5 px-2 rounded-lg font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                playMode === id
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-black shadow'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Icon size={12} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
         {/* BET AMOUNT SELECTOR & WIN RULE */}
         <div className="flex items-center justify-between bg-[#181818] border border-[#2b2b2b] px-3 py-1.5 rounded-2xl text-xs">
-          <div className="flex items-center gap-1.5">
-            <span className="text-gray-400 text-[11px]">Stakes:</span>
-            {[0, 2, 5].map((amt) => (
-              <button
-                key={amt}
-                type="button"
-                onClick={() => handleSelectBet(amt)}
-                className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                  betAmount === amt 
-                    ? 'bg-amber-500 text-black shadow' 
-                    : 'bg-[#242424] text-gray-400 hover:text-white'
-                }`}
-              >
-                {amt === 0 ? 'Friendly' : `₹${amt}`}
-              </button>
-            ))}
-          </div>
+          {playMode === 'bot' ? (
+            <div className="flex items-center gap-1 text-[11px] font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded-lg">
+              <span>🤖 Win: +1 💖</span>
+              <span className="text-[10px] text-gray-300 font-normal">(Lose ₹0)</span>
+            </div>
+          ) : playMode === 'pass' ? (
+            <span className="text-[11px] font-bold text-gray-300">🤝 Friendly Local Match</span>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <span className="text-gray-400 text-[11px]">Stakes:</span>
+              {[0, 2, 5].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  onClick={() => handleSelectBet(amt)}
+                  className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    betAmount === amt 
+                      ? 'bg-amber-500 text-black shadow' 
+                      : 'bg-[#242424] text-gray-400 hover:text-white'
+                  }`}
+                >
+                  {amt === 0 ? 'Friendly' : `₹${amt}`}
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 text-[11px] text-gray-300">
             <span className="text-gray-400">Target:</span>
@@ -675,7 +790,7 @@ export default function LudoGameModal({
               className="bg-[#242424] hover:bg-[#303030] text-amber-400 font-bold px-2.5 py-0.5 rounded-lg cursor-pointer border border-[#383838] transition-all"
               title={tokensToWin === 2 ? "Quick Match: First player to get 2 tokens home wins! Tap for Classic (4 tokens)" : "Classic Match: All 4 tokens home to win. Tap for Quick (2 tokens)"}
             >
-              {tokensToWin === 2 ? '⚡ Quick (2 Tokens)' : '🏆 Classic (4 Tokens)'}
+              {tokensToWin === 2 ? '⚡ Quick (2)' : '🏆 Classic (4)'}
             </button>
           </div>
         </div>
@@ -690,11 +805,15 @@ export default function LudoGameModal({
           <div className="bg-gradient-to-r from-amber-500/30 via-emerald-500/30 to-amber-500/30 border-2 border-amber-400 text-amber-200 py-2.5 px-3 rounded-2xl text-xs font-black animate-bounce shadow-xl flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Trophy size={18} className="text-amber-400 animate-spin" />
-              <span>{winner === 'H' ? 'Darsh (Red)' : `${activeDoraName} (Green)`} Won the Match!</span>
+              <span>
+                {playMode === 'bot'
+                  ? (winner === myPlayerKey ? `${myName} Beat Bot! (+1 💖 Earned)` : 'Bot Won — Zero Deduction!')
+                  : `${winner === 'H' ? 'Darsh (Red)' : `${activeDoraName} (Green)`} Won the Match!`}
+              </span>
             </div>
             <button
               type="button"
-              onClick={handleResetGame}
+              onClick={() => handleResetGame(playMode)}
               className="bg-amber-500 hover:bg-amber-400 text-black px-2.5 py-1 rounded-xl text-xs font-black cursor-pointer shadow"
             >
               Play Again
@@ -917,7 +1036,7 @@ export default function LudoGameModal({
           {/* DARSH (RED) DECK */}
           <div 
             onClick={() => {
-              if (turn === 'H' && isCurrentAdmin) handleRollDice();
+              if (turn === 'H' && (playMode === 'pass' || myPlayerKey === 'H')) handleRollDice();
             }}
             className={`p-3 rounded-2xl border transition-all flex items-center justify-between cursor-pointer select-none ${
               turn === 'H'
@@ -928,12 +1047,12 @@ export default function LudoGameModal({
             <div className="text-left space-y-0.5">
               <div className="flex items-center gap-1.5 font-bold text-xs text-red-300">
                 <span className="w-2.5 h-2.5 rounded-full bg-red-500 shadow-[0_0_8px_#ef4444]" />
-                <span>Darsh (Red)</span>
+                <span>{playMode === 'bot' && botKey === 'H' ? 'Ludo Bot 🤖' : 'Darsh (Red)'}</span>
               </div>
               <div className="text-[10px] text-gray-400">
                 Home: {tokens.H.filter(p => p === 56).length}/{tokensToWin}
               </div>
-              {turn === 'H' && isCurrentAdmin && (
+              {turn === 'H' && (playMode === 'pass' || myPlayerKey === 'H') && !winner && (
                 <span className="inline-block text-[9px] font-bold bg-amber-500 text-black px-1.5 py-0.2 rounded font-mono animate-pulse">
                   TAP TO ROLL
                 </span>
@@ -941,14 +1060,14 @@ export default function LudoGameModal({
             </div>
 
             <div>
-              {renderDice(diceVal, isRolling && turn === 'H', turn === 'H' && isCurrentAdmin, true)}
+              {renderDice(diceVal, isRolling && turn === 'H', turn === 'H' && (playMode === 'pass' || myPlayerKey === 'H'), true)}
             </div>
           </div>
 
           {/* DORA (GREEN) DECK */}
           <div 
             onClick={() => {
-              if (turn === 'A' && !isCurrentAdmin) handleRollDice();
+              if (turn === 'A' && (playMode === 'pass' || myPlayerKey === 'A')) handleRollDice();
             }}
             className={`p-3 rounded-2xl border transition-all flex items-center justify-between cursor-pointer select-none ${
               turn === 'A'
@@ -959,12 +1078,12 @@ export default function LudoGameModal({
             <div className="text-left space-y-0.5">
               <div className="flex items-center gap-1.5 font-bold text-xs text-emerald-300">
                 <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 shadow-[0_0_8px_#10b981]" />
-                <span>{activeDoraName} (Green)</span>
+                <span>{playMode === 'bot' && botKey === 'A' ? 'Ludo Bot 🤖' : `${activeDoraName} (Green)`}</span>
               </div>
               <div className="text-[10px] text-gray-400">
                 Home: {tokens.A.filter(p => p === 56).length}/{tokensToWin}
               </div>
-              {turn === 'A' && !isCurrentAdmin && (
+              {turn === 'A' && (playMode === 'pass' || myPlayerKey === 'A') && !winner && (
                 <span className="inline-block text-[9px] font-bold bg-amber-500 text-black px-1.5 py-0.2 rounded font-mono animate-pulse">
                   TAP TO ROLL
                 </span>
@@ -972,7 +1091,7 @@ export default function LudoGameModal({
             </div>
 
             <div>
-              {renderDice(diceVal, isRolling && turn === 'A', turn === 'A' && !isCurrentAdmin, false)}
+              {renderDice(diceVal, isRolling && turn === 'A', turn === 'A' && (playMode === 'pass' || myPlayerKey === 'A'), false)}
             </div>
           </div>
         </div>

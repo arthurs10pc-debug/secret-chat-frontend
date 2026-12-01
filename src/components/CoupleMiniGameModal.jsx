@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { X, Trophy, RotateCcw, Coins, Sparkles, Share2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { X, Trophy, RotateCcw, Coins, Share2, Users, Bot, Handshake } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 const WINNING_COMBINATIONS = [
@@ -18,34 +18,42 @@ export default function CoupleMiniGameModal({
   gameState,
   onAction
 }) {
-  const board = gameState?.board || Array(9).fill(null);
-  const turn = gameState?.turn || 'H'; // 'H' (Darsh) or 'A' (Dora)
+  const [playMode, setPlayMode] = useState('online'); // 'online' | 'bot' | 'pass'
+  const [localBoard, setLocalBoard] = useState(Array(9).fill(null));
+  const [localTurn, setLocalTurn] = useState('H');
+  const [localWinner, setLocalWinner] = useState(null);
+  const [localIsDraw, setLocalIsDraw] = useState(false);
+  const [localScores, setLocalScores] = useState({ H: 0, A: 0 });
+
+  const board = playMode === 'online' ? (gameState?.board || Array(9).fill(null)) : localBoard;
+  const turn = playMode === 'online' ? (gameState?.turn || 'H') : localTurn;
   const betAmount = gameState?.betAmount ?? 2.0; // ₹2.00 or ₹5.00
-  const winner = gameState?.winner || null; // 'H' | 'A' | null
-  const isDraw = Boolean(gameState?.isDraw);
-  const scores = gameState?.scores || { H: 0, A: 0 };
+  const winner = playMode === 'online' ? (gameState?.winner || null) : localWinner;
+  const isDraw = playMode === 'online' ? Boolean(gameState?.isDraw) : localIsDraw;
+  const scores = playMode === 'online' ? (gameState?.scores || { H: 0, A: 0 }) : localScores;
   const gameStatus = winner ? 'WON' : (isDraw ? 'DRAW' : 'PLAYING');
 
   const isCurrentAdmin = (role === 'parent' || role === 'admin');
   const mySymbol = isCurrentAdmin ? 'H' : 'A';
+  const botSymbol = mySymbol === 'H' ? 'A' : 'H';
   const myLabel = isCurrentAdmin ? 'Darsh' : activeDoraName;
-  const oppLabel = isCurrentAdmin ? activeDoraName : 'Darsh';
+  const oppLabel = playMode === 'bot' ? 'XO Bot 🤖' : (playMode === 'pass' ? (turn === 'H' ? 'Darsh' : activeDoraName) : (isCurrentAdmin ? activeDoraName : 'Darsh'));
 
   // Request live server state whenever modal opens or socket reconnects
   useEffect(() => {
-    if (isOpen && socketRef?.current) {
+    if (isOpen && playMode === 'online' && socketRef?.current) {
       socketRef.current.emit('couple_game_get_state', { gameId: 'tictactoe' });
     }
-  }, [isOpen, socketRef]);
+  }, [isOpen, playMode, socketRef]);
 
   // Confetti when winning
   useEffect(() => {
-    if (winner === mySymbol) {
+    if (winner === mySymbol || (playMode === 'pass' && winner)) {
       try { confetti({ particleCount: 80, spread: 70 }); } catch (e) {}
     }
-  }, [winner, mySymbol]);
+  }, [winner, mySymbol, playMode]);
 
-  const checkWinner = (squares) => {
+  const checkWinner = useCallback((squares) => {
     for (const combo of WINNING_COMBINATIONS) {
       const [a, b, c] = combo;
       if (squares[a] && squares[a] === squares[b] && squares[a] === squares[c]) {
@@ -56,17 +64,90 @@ export default function CoupleMiniGameModal({
       return 'DRAW';
     }
     return null;
-  };
+  }, []);
+
+  const findSmartBotMove = useCallback((squares, botSym, humanSym) => {
+    const empty = squares.map((v, i) => (v === null ? i : -1)).filter((i) => i !== -1);
+    if (empty.length === 0) return -1;
+
+    // 1. Always win if 1 move away
+    for (const idx of empty) {
+      const copy = [...squares];
+      copy[idx] = botSym;
+      if (checkWinner(copy) === botSym) return idx;
+    }
+    // 2. 70% chance to block human win or grab center/corner so Bot stays fun & beatable
+    if (Math.random() < 0.7) {
+      for (const idx of empty) {
+        const copy = [...squares];
+        copy[idx] = humanSym;
+        if (checkWinner(copy) === humanSym) return idx;
+      }
+      if (squares[4] === null && Math.random() < 0.65) return 4;
+    }
+    return empty[Math.floor(Math.random() * empty.length)];
+  }, [checkWinner]);
+
+  // Bot turn automation
+  useEffect(() => {
+    if (!isOpen || playMode !== 'bot' || gameStatus !== 'PLAYING' || turn !== botSymbol) return;
+    const timer = setTimeout(() => {
+      const moveIdx = findSmartBotMove(localBoard, botSymbol, mySymbol);
+      if (moveIdx === -1) return;
+      const newBoard = [...localBoard];
+      newBoard[moveIdx] = botSymbol;
+      const winResult = checkWinner(newBoard);
+      const nextTurn = botSymbol === 'H' ? 'A' : 'H';
+
+      setLocalBoard(newBoard);
+      if (winResult && winResult !== 'DRAW') {
+        setLocalWinner(winResult);
+        setLocalScores((prev) => ({ ...prev, [winResult]: (prev[winResult] || 0) + 1 }));
+      } else if (winResult === 'DRAW') {
+        setLocalIsDraw(true);
+      } else {
+        setLocalTurn(nextTurn);
+      }
+    }, 620);
+    return () => clearTimeout(timer);
+  }, [isOpen, playMode, gameStatus, turn, botSymbol, mySymbol, localBoard, findSmartBotMove, checkWinner]);
 
   const handleSquareClick = (index) => {
     if (board[index] || gameStatus !== 'PLAYING') return;
-    if (turn !== mySymbol) return; // Only allow clicking when it's your turn
+    const canPlayOnline = playMode === 'online' && turn === mySymbol;
+    const canPlayBot = playMode === 'bot' && turn === mySymbol;
+    const canPlayPass = playMode === 'pass';
+    if (!canPlayOnline && !canPlayBot && !canPlayPass) return;
 
+    const activeMark = playMode === 'pass' ? turn : mySymbol;
     const newBoard = [...board];
-    newBoard[index] = mySymbol;
+    newBoard[index] = activeMark;
 
     const winResult = checkWinner(newBoard);
-    const nextTurn = turn === 'H' ? 'A' : 'H';
+    const nextTurn = activeMark === 'H' ? 'A' : 'H';
+
+    if (playMode !== 'online') {
+      setLocalBoard(newBoard);
+      if (winResult && winResult !== 'DRAW') {
+        setLocalWinner(winResult);
+        setLocalScores((prev) => ({ ...prev, [winResult]: (prev[winResult] || 0) + 1 }));
+        if (playMode === 'bot' && winResult === mySymbol) {
+          const rewardPayload = {
+            type: 'BOT_WIN_REWARD',
+            gameId: 'tictactoe',
+            winnerRole: role,
+            playerName: myLabel
+          };
+          if (onAction) onAction(rewardPayload);
+          else if (socketRef?.current) socketRef.current.emit('couple_game_action', rewardPayload);
+        }
+      } else if (winResult === 'DRAW') {
+        setLocalIsDraw(true);
+      } else {
+        setLocalTurn(nextTurn);
+      }
+      return;
+    }
 
     let actionPayload;
     if (winResult && winResult !== 'DRAW') {
@@ -112,7 +193,7 @@ export default function CoupleMiniGameModal({
   };
 
   const handleSelectBet = (amt) => {
-    if (gameStatus !== 'PLAYING' || board.some(s => s !== null)) return;
+    if (playMode !== 'online' || gameStatus !== 'PLAYING' || board.some(s => s !== null)) return;
     const payload = {
       type: 'BET_CHANGE',
       gameId: 'tictactoe',
@@ -132,6 +213,13 @@ export default function CoupleMiniGameModal({
 
   const handleResetGame = () => {
     const freshBoard = Array(9).fill(null);
+    if (playMode !== 'online') {
+      setLocalBoard(freshBoard);
+      setLocalTurn(playMode === 'bot' ? mySymbol : 'H');
+      setLocalWinner(null);
+      setLocalIsDraw(false);
+      return;
+    }
     const payload = {
       type: 'RESET',
       gameId: 'tictactoe',
@@ -149,6 +237,14 @@ export default function CoupleMiniGameModal({
       socketRef.current.emit('couple_game_action', payload);
       socketRef.current.emit('arcade_game_action', payload);
     }
+  };
+
+  const handleSwitchMode = (mode) => {
+    setPlayMode(mode);
+    setLocalBoard(Array(9).fill(null));
+    setLocalTurn(mode === 'bot' ? mySymbol : 'H');
+    setLocalWinner(null);
+    setLocalIsDraw(false);
   };
 
   const handleSendInviteToChat = () => {
@@ -207,42 +303,76 @@ export default function CoupleMiniGameModal({
           </div>
         </div>
 
+        {/* MODE SELECTOR BAR */}
+        <div className="flex items-center justify-center bg-[#18181a] p-1 rounded-xl border border-[#292929] text-[11px] gap-1">
+          {[
+            { id: 'online', label: 'Online 2P', Icon: Users },
+            { id: 'bot', label: 'Vs Bot', Icon: Bot },
+            { id: 'pass', label: 'Pass & Play', Icon: Handshake }
+          ].map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => handleSwitchMode(id)}
+              className={`flex-1 py-1.5 px-2 rounded-lg font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                playMode === id
+                  ? 'bg-gradient-to-r from-purple-500 to-indigo-500 text-white shadow'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              <Icon size={12} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
         {/* BET AMOUNT SELECTOR & SCOREBOARD */}
         <div className="flex items-center justify-between bg-[#1b1b1b] p-2.5 rounded-2xl border border-[#2d2d2d] text-xs">
-          <div className="flex items-center gap-1.5 font-bold">
-            <Coins size={14} className="text-amber-400" />
-            <span className="text-gray-300">Bet:</span>
-            <button
-              type="button"
-              disabled={gameStatus !== 'PLAYING' || board.some(s => s !== null)}
-              onClick={() => handleSelectBet(2.0)}
-              className={`px-2 py-0.5 rounded-lg border font-mono transition-all ${
-                betAmount === 2.0
-                  ? 'bg-amber-500 text-black border-amber-400 font-black shadow'
-                  : 'bg-[#121212] text-gray-400 border-[#333]'
-              }`}
-            >
-              ₹2
-            </button>
-            <button
-              type="button"
-              disabled={gameStatus !== 'PLAYING' || board.some(s => s !== null)}
-              onClick={() => handleSelectBet(5.0)}
-              className={`px-2 py-0.5 rounded-lg border font-mono transition-all ${
-                betAmount === 5.0
-                  ? 'bg-amber-500 text-black border-amber-400 font-black shadow'
-                  : 'bg-[#121212] text-gray-400 border-[#333]'
-              }`}
-            >
-              ₹5
-            </button>
-          </div>
+          {playMode === 'bot' ? (
+            <div className="flex items-center gap-1 font-bold text-[11px] text-emerald-300 bg-emerald-950/50 border border-emerald-500/40 px-2 py-1 rounded-xl">
+              <span>🤖 Win: +1 💖</span>
+              <span className="text-[10px] text-gray-300 font-normal">(Lose ₹0)</span>
+            </div>
+          ) : playMode === 'pass' ? (
+            <div className="text-[11px] font-bold text-gray-300 px-1">
+              🤝 Friendly Local Match
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 font-bold">
+              <Coins size={14} className="text-amber-400" />
+              <span className="text-gray-300">Bet:</span>
+              <button
+                type="button"
+                disabled={gameStatus !== 'PLAYING' || board.some(s => s !== null)}
+                onClick={() => handleSelectBet(2.0)}
+                className={`px-2 py-0.5 rounded-lg border font-mono transition-all ${
+                  betAmount === 2.0
+                    ? 'bg-amber-500 text-black border-amber-400 font-black shadow'
+                    : 'bg-[#121212] text-gray-400 border-[#333]'
+                }`}
+              >
+                ₹2
+              </button>
+              <button
+                type="button"
+                disabled={gameStatus !== 'PLAYING' || board.some(s => s !== null)}
+                onClick={() => handleSelectBet(5.0)}
+                className={`px-2 py-0.5 rounded-lg border font-mono transition-all ${
+                  betAmount === 5.0
+                    ? 'bg-amber-500 text-black border-amber-400 font-black shadow'
+                    : 'bg-[#121212] text-gray-400 border-[#333]'
+                }`}
+              >
+                ₹5
+              </button>
+            </div>
+          )}
 
           {/* SCORES */}
           <div className="flex items-center gap-2 font-mono font-bold text-xs">
-            <span className="text-blue-400">Darsh: {scores.H}</span>
+            <span className="text-blue-400">{playMode === 'bot' && mySymbol !== 'H' ? 'Bot' : 'Darsh'}: {scores.H}</span>
             <span className="text-gray-500">|</span>
-            <span className="text-pink-400">{activeDoraName}: {scores.A}</span>
+            <span className="text-pink-400">{playMode === 'bot' && mySymbol !== 'A' ? 'Bot' : activeDoraName}: {scores.A}</span>
           </div>
         </div>
 
@@ -252,21 +382,29 @@ export default function CoupleMiniGameModal({
             ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/60 animate-bounce'
             : (gameStatus === 'DRAW'
                 ? 'bg-zinc-800 text-gray-300 border border-zinc-700'
-                : (turn === mySymbol 
+                : (playMode === 'pass' || turn === mySymbol
                     ? 'bg-purple-950/70 text-purple-200 border border-purple-500/50 animate-pulse'
                     : 'bg-[#1c1c1c] text-gray-400 border border-[#2c2c2c]'))
         }`}>
-          {gameStatus === 'WON' 
-            ? `🏆 ${winner === mySymbol ? 'You Won!' : `${oppLabel} Won!`} (+₹${betAmount.toFixed(2)} Pot Awarded)`
+          {gameStatus === 'WON'
+            ? (playMode === 'bot'
+                ? (winner === mySymbol
+                    ? '🏆 You Beat the Bot! (+1 💖 Love Balance Earned!)'
+                    : '🤖 Bot Won! Zero Balance Deducted — Try Again!')
+                : playMode === 'pass'
+                ? `🏆 ${winner === 'H' ? 'Darsh' : activeDoraName} Won!`
+                : `🏆 ${winner === mySymbol ? 'You Won!' : `${oppLabel} Won!`} (+₹${betAmount.toFixed(2)} Pot Awarded)`)
             : (gameStatus === 'DRAW'
-                ? '🤝 Match Tied! Bets Refunded.'
-                : (turn === mySymbol ? '✨ Your Turn! Tap an empty tile.' : `⏳ Waiting for ${oppLabel}'s move...`))}
+                ? '🤝 Match Tied! Zero Loss.'
+                : (playMode === 'pass'
+                    ? `✨ ${turn === 'H' ? 'Darsh (✕)' : `${activeDoraName} (◯)`}'s Turn!`
+                    : (turn === mySymbol ? '✨ Your Turn! Tap an empty tile.' : `⏳ ${oppLabel} is thinking...`)))}
         </div>
 
         {/* 3x3 TIC-TAC-TOE BOARD */}
         <div className="grid grid-cols-3 gap-2.5 bg-[#0e0e0e] p-3 rounded-2xl border border-[#2a2a2a] shadow-inner">
           {board.map((cell, idx) => {
-            const isClickable = !cell && gameStatus === 'PLAYING' && turn === mySymbol;
+            const isClickable = !cell && gameStatus === 'PLAYING' && (playMode === 'pass' || turn === mySymbol);
             return (
               <button
                 key={idx}

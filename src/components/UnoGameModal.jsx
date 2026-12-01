@@ -338,17 +338,19 @@ export default function UnoGameModal({
   const activeState = playMode === 'online' ? onlineState : localGame;
   const activePerspective = useMemo(() => {
     if (playMode === 'pass') return activeState.turn;
-    if (playMode === 'bot') return 'H';
+    if (playMode === 'bot') return myId;
     return myId;
   }, [playMode, activeState.turn, myId]);
 
   const oppPerspective = activePerspective === 'H' ? 'A' : 'H';
 
   const getPlayerLabel = useCallback((pid) => {
+    if (playMode === 'bot') {
+      return pid === myId ? (isCurrentAdmin ? 'Darsh' : (activeDoraName || 'Dora')) : 'UNO Bot 🤖';
+    }
     if (pid === 'H') return 'Darsh';
-    if (playMode === 'bot') return 'UNO Bot 🤖';
     return activeDoraName || 'Dora';
-  }, [playMode, activeDoraName]);
+  }, [playMode, myId, isCurrentAdmin, activeDoraName]);
 
   const commitState = useCallback((nextState, actionType = 'MOVE') => {
     if (playMode === 'online') {
@@ -368,8 +370,18 @@ export default function UnoGameModal({
       if (nextState.lastEvent) {
         handleEventEffects(nextState.lastEvent, nextState.winner);
       }
+      if (playMode === 'bot' && actionType === 'MATCH_FINISH' && nextState.winner === myId) {
+        const rewardPayload = {
+          type: 'BOT_WIN_REWARD',
+          gameId: 'uno',
+          winnerRole: role,
+          playerName: getPlayerLabel(myId)
+        };
+        if (onAction) onAction(rewardPayload);
+        else if (socketRef?.current) socketRef.current.emit('couple_game_action', rewardPayload);
+      }
     }
-  }, [playMode, onAction, socketRef, handleEventEffects]);
+  }, [playMode, myId, role, onAction, socketRef, handleEventEffects, getPlayerLabel]);
 
   // Play card handler
   const executePlayCard = useCallback((playerId, card) => {
@@ -620,24 +632,25 @@ export default function UnoGameModal({
     if (!isOpen || playMode !== 'bot') return;
     if (activeState.winner) return;
 
-    if (activeState.choosingColor === 'A') {
+    const botId = oppId;
+    if (activeState.choosingColor === botId) {
       botTimerRef.current = setTimeout(() => {
-        const botHand = activeState.hands.A || [];
+        const botHand = activeState.hands[botId] || [];
         const counts = { RED: 0, BLUE: 0, GREEN: 0, YELLOW: 0 };
         botHand.forEach((c) => {
           if (counts[c.color] !== undefined) counts[c.color] += 1;
         });
         const bestColor = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || 'RED';
-        executeChooseColor('A', bestColor);
+        executeChooseColor(botId, bestColor);
       }, 850);
       return () => clearTimeout(botTimerRef.current);
     }
 
-    if (activeState.turn === 'A') {
+    if (activeState.turn === botId) {
       botTimerRef.current = setTimeout(() => {
-        const botHand = activeState.hands.A || [];
-        if (botHand.length === 2 && !activeState.unoCalled?.A && Math.random() > 0.25) {
-          handlePressUnoButton('A', false);
+        const botHand = activeState.hands[botId] || [];
+        if (botHand.length === 2 && !activeState.unoCalled?.[botId] && Math.random() > 0.25) {
+          handlePressUnoButton(botId, false);
           return;
         }
         const playable = botHand.filter((c) =>
@@ -646,9 +659,9 @@ export default function UnoGameModal({
         if (playable.length > 0) {
           // Prefer action/matching color cards before spending wilds
           const nonWild = playable.find((c) => c.color !== 'ANY') || playable[0];
-          executePlayCard('A', nonWild);
+          executePlayCard(botId, nonWild);
         } else {
-          executeDraw('A');
+          executeDraw(botId);
         }
       }, 950);
       return () => clearTimeout(botTimerRef.current);
@@ -656,6 +669,7 @@ export default function UnoGameModal({
   }, [
     isOpen,
     playMode,
+    oppId,
     activeState,
     executePlayCard,
     executeDraw,
@@ -791,22 +805,29 @@ export default function UnoGameModal({
             ))}
           </div>
 
-          <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
-            {[0, 2, 4].map((bet) => (
-              <button
-                key={bet}
-                type="button"
-                onClick={() => handleChangeBet(bet)}
-                className={`px-2.5 py-1 rounded-lg font-extrabold transition-all cursor-pointer ${
-                  Number(activeState.betAmount) === bet
-                    ? 'bg-emerald-500 text-black shadow-[0_0_12px_rgba(16,185,129,0.5)]'
-                    : 'text-gray-300 hover:bg-white/10'
-                }`}
-              >
-                {bet === 0 ? 'Friendly' : `₹${bet} Win`}
-              </button>
-            ))}
-          </div>
+          {playMode === 'bot' ? (
+            <div className="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 px-2.5 py-1 rounded-xl font-extrabold flex items-center gap-1.5">
+              <span>🤖 Win vs Bot: +1 💖</span>
+              <span className="text-[10px] text-gray-300 font-semibold">(Lose: ₹0)</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 bg-black/40 p-1 rounded-xl border border-white/10">
+              {[0, 2, 4].map((bet) => (
+                <button
+                  key={bet}
+                  type="button"
+                  onClick={() => handleChangeBet(bet)}
+                  className={`px-2.5 py-1 rounded-lg font-extrabold transition-all cursor-pointer ${
+                    Number(activeState.betAmount) === bet
+                      ? 'bg-emerald-500 text-black shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                      : 'text-gray-300 hover:bg-white/10'
+                  }`}
+                >
+                  {bet === 0 ? 'Friendly' : `₹${bet} Win`}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* MAIN TABLE PLAY AREA */}
@@ -1114,7 +1135,17 @@ export default function UnoGameModal({
                   <h3 className="text-xl font-black text-amber-300">
                     {getPlayerLabel(activeState.winner)} Wins UNO! 🎉
                   </h3>
-                  {Number(activeState.betAmount) > 0 && playMode === 'online' ? (
+                  {playMode === 'bot' ? (
+                    activeState.winner === myId ? (
+                      <p className="text-xs text-emerald-300 font-bold mt-1">
+                        +1 Love Balance Earned! 💖 (No Loss Risk)
+                      </p>
+                    ) : (
+                      <p className="text-xs text-sky-300 font-semibold mt-1">
+                        Bot won this round — Zero Love Balance deducted! Try again!
+                      </p>
+                    )
+                  ) : Number(activeState.betAmount) > 0 && playMode === 'online' ? (
                     <p className="text-xs text-emerald-300 font-bold mt-1">
                       Love Balance Pot +₹{Number(activeState.betAmount).toFixed(2)} awarded! 💖
                     </p>

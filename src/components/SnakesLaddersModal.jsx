@@ -227,7 +227,7 @@ export default function SnakesLaddersModal({
     playSoundEffect('dice');
     setSpecialActionText('');
 
-    const targetPlayerName = playerKey === 'H' ? 'Darsh' : (gameMode === 'bot' ? 'Bot' : activeDoraName);
+    const targetPlayerName = (gameMode === 'bot' && playerKey !== myPlayerKey) ? 'Bot' : (playerKey === 'H' ? 'Darsh' : activeDoraName);
     setStatusMsg(`${targetPlayerName} is rolling... 🎲`);
 
     // Dice rolling animation face cycling
@@ -249,7 +249,7 @@ export default function SnakesLaddersModal({
   const handlePawnMove = async (playerKey, roll) => {
     setIsMoving(true);
     const startPos = players[playerKey]?.position || 0;
-    const targetPlayerName = playerKey === 'H' ? 'Darsh' : (gameMode === 'bot' ? 'Bot' : activeDoraName);
+    const targetPlayerName = (gameMode === 'bot' && playerKey !== myPlayerKey) ? 'Bot' : (playerKey === 'H' ? 'Darsh' : activeDoraName);
 
     // Can only move if total <= 100
     if (startPos + roll > 100) {
@@ -283,12 +283,29 @@ export default function SnakesLaddersModal({
       playSoundEffect('win');
       confetti({ particleCount: 100, spread: 80, origin: { y: 0.5 } });
       setWinner(playerKey);
-      setStatusMsg(`🏆 ${targetPlayerName} WON THE MATCH! Congratulations!`);
+      const isHumanBotWin = gameMode === 'bot' && playerKey === myPlayerKey;
+      const isBotWin = gameMode === 'bot' && playerKey !== myPlayerKey;
+      setStatusMsg(
+        isHumanBotWin
+          ? `🏆 ${targetPlayerName} WON vs Bot! +1 Love Balance 💖 Earned!`
+          : isBotWin
+          ? '🤖 Bot reached 100! Zero Love Balance deducted — Try Again!'
+          : `🏆 ${targetPlayerName} WON THE MATCH! Congratulations!`
+      );
       const updatedScores = {
         ...scores,
         [playerKey]: (scores[playerKey] || 0) + 1
       };
       setScores(updatedScores);
+
+      if (isHumanBotWin && socketRef?.current) {
+        socketRef.current.emit('couple_game_action', {
+          type: 'BOT_WIN_REWARD',
+          gameId: 'snakes',
+          winnerRole: role,
+          playerName: myName
+        });
+      }
 
       broadcastState({
         type: 'MATCH_FINISH',
@@ -376,19 +393,21 @@ export default function SnakesLaddersModal({
   };
 
   // Reset Match
-  const handleResetGame = () => {
+  const handleResetGame = (targetMode) => {
+    const mode = typeof targetMode === 'string' ? targetMode : gameMode;
     const initPlayers = {
-      H: { position: 0, name: 'Darsh', color: 'red' },
-      A: { position: 0, name: gameMode === 'bot' ? 'Bot' : (activeDoraName || 'Dora'), color: 'blue' }
+      H: { position: 0, name: mode === 'bot' && myPlayerKey !== 'H' ? 'Bot' : 'Darsh', color: 'red' },
+      A: { position: 0, name: mode === 'bot' && myPlayerKey !== 'A' ? 'Bot' : (activeDoraName || 'Dora'), color: 'blue' }
     };
     setPlayers(initPlayers);
-    setTurn('H');
+    const startTurn = mode === 'bot' ? myPlayerKey : 'H';
+    setTurn(startTurn);
     setDiceVal(1);
     setWinner(null);
     setSpecialActionText('');
-    setStatusMsg('Game reset! Darsh rolls first.');
+    setStatusMsg(mode === 'bot' ? `Bot match ready! ${myName} rolls first.` : 'Game reset! Darsh rolls first.');
 
-    if (gameMode === 'online' && socketRef?.current) {
+    if (mode === 'online' && socketRef?.current) {
       socketRef.current.emit('couple_game_action', {
         gameId: 'snakes',
         game: 'snakes',
@@ -473,7 +492,7 @@ export default function SnakesLaddersModal({
           <div className="flex items-center gap-1 bg-[#18181a] p-1 rounded-xl border border-[#292929] text-xs">
             <button
               type="button"
-              onClick={() => { setGameMode('online'); handleResetGame(); }}
+              onClick={() => { setGameMode('online'); handleResetGame('online'); }}
               className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all ${
                 gameMode === 'online' ? 'bg-amber-500 text-black shadow' : 'text-gray-400 hover:text-white'
               }`}
@@ -483,7 +502,7 @@ export default function SnakesLaddersModal({
             </button>
             <button
               type="button"
-              onClick={() => { setGameMode('bot'); handleResetGame(); }}
+              onClick={() => { setGameMode('bot'); handleResetGame('bot'); }}
               className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all ${
                 gameMode === 'bot' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white'
               }`}
@@ -493,7 +512,7 @@ export default function SnakesLaddersModal({
             </button>
             <button
               type="button"
-              onClick={() => { setGameMode('pass'); handleResetGame(); }}
+              onClick={() => { setGameMode('pass'); handleResetGame('pass'); }}
               className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 transition-all ${
                 gameMode === 'pass' ? 'bg-emerald-600 text-white shadow' : 'text-gray-400 hover:text-white'
               }`}
@@ -503,10 +522,17 @@ export default function SnakesLaddersModal({
           </div>
 
           {/* BET AMOUNT / POT */}
-          <div className="flex items-center gap-1 bg-[#1a1712] border border-amber-500/40 px-2.5 py-1 rounded-xl text-xs font-mono">
-            <span className="text-amber-400 font-bold">Pot:</span>
-            <span className="text-white font-bold">₹{betAmount > 0 ? (betAmount * 2).toFixed(2) : 'Free'}</span>
-          </div>
+          {gameMode === 'bot' ? (
+            <div className="flex items-center gap-1.5 bg-emerald-950/60 border border-emerald-500/40 px-2.5 py-1 rounded-xl text-[11px] font-bold text-emerald-300">
+              <span>🤖 Bot Win: +1 💖</span>
+              <span className="text-[10px] text-gray-300 font-normal">(Lose ₹0)</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 bg-[#1a1712] border border-amber-500/40 px-2.5 py-1 rounded-xl text-xs font-mono">
+              <span className="text-amber-400 font-bold">Pot:</span>
+              <span className="text-white font-bold">₹{betAmount > 0 ? (betAmount * 2).toFixed(2) : 'Free'}</span>
+            </div>
+          )}
         </div>
 
         {/* PLAYER HUD CARDS */}
@@ -522,7 +548,7 @@ export default function SnakesLaddersModal({
               </div>
               <div>
                 <p className="text-xs font-bold text-white flex items-center gap-1">
-                  <span>Darsh</span>
+                  <span>{gameMode === 'bot' && myPlayerKey !== 'H' ? 'Bot 🤖' : 'Darsh'}</span>
                   <span className="text-[10px] text-rose-400 font-mono">(Red)</span>
                 </p>
                 <p className="text-[10px] text-gray-400 font-mono">
@@ -546,7 +572,7 @@ export default function SnakesLaddersModal({
               </div>
               <div>
                 <p className="text-xs font-bold text-white flex items-center gap-1">
-                  <span>{gameMode === 'bot' ? 'Bot' : (activeDoraName || 'Dora')}</span>
+                  <span>{gameMode === 'bot' && myPlayerKey !== 'A' ? 'Bot 🤖' : (activeDoraName || 'Dora')}</span>
                   <span className="text-[10px] text-blue-400 font-mono">(Blue)</span>
                 </p>
                 <p className="text-[10px] text-gray-400 font-mono">
