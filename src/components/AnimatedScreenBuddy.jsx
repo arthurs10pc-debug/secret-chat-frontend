@@ -20,17 +20,33 @@ export default function AnimatedScreenBuddy({
   const rafRef = useRef(null);
   const phaseRef = useRef('closed');
   const spokenRef = useRef(false);
+  const voicesRef = useRef([]);
 
   const isMedicine = reminderType === 'medicine';
   const isAdmin = role === 'parent' || role === 'admin';
 
-  // Realistic synthesized water pour + gulp sound when user clicks Drink Water
+  // Preload browser speech voices so female voice is ready immediately
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices() || [];
+      if (list.length > 0) {
+        voicesRef.current = list;
+      }
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
+    };
+  }, []);
+
+  // Realistic synthesized water pour + gulp sound when user clicks I drank water
   const playWaterDrinkSound = useCallback(() => {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       const now = ctx.currentTime;
 
-      // Filtered noise burst for crisp water splash / pour
       const bufferSize = Math.floor(ctx.sampleRate * 0.45);
       const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
       const output = noiseBuffer.getChannelData(0);
@@ -48,7 +64,7 @@ export default function AnimatedScreenBuddy({
 
       const nGain = ctx.createGain();
       nGain.gain.setValueAtTime(0.01, now);
-      nGain.gain.linearRampToValueAtTime(0.16, now + 0.06);
+      nGain.gain.linearRampToValueAtTime(0.18, now + 0.06);
       nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
 
       whiteNoise.connect(filter);
@@ -56,7 +72,6 @@ export default function AnimatedScreenBuddy({
       nGain.connect(ctx.destination);
       whiteNoise.start(now);
 
-      // Gentle double water-bubble glug tones
       [340, 480, 620].forEach((freq, idx) => {
         const t = now + 0.08 + idx * 0.14;
         const osc = ctx.createOscillator();
@@ -65,7 +80,7 @@ export default function AnimatedScreenBuddy({
         osc.frequency.setValueAtTime(freq * 0.72, t);
         osc.frequency.exponentialRampToValueAtTime(freq, t + 0.09);
         g.gain.setValueAtTime(0.001, t);
-        g.gain.linearRampToValueAtTime(0.14, t + 0.02);
+        g.gain.linearRampToValueAtTime(0.16, t + 0.02);
         g.gain.exponentialRampToValueAtTime(0.0005, t + 0.12);
         osc.connect(g);
         g.connect(ctx.destination);
@@ -77,7 +92,6 @@ export default function AnimatedScreenBuddy({
     } catch (e) {}
   }, []);
 
-  // Gentle tablet confirmation chime
   const playMedicineDoneSound = useCallback(() => {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -88,7 +102,7 @@ export default function AnimatedScreenBuddy({
         const g = ctx.createGain();
         osc.type = 'sine';
         osc.frequency.setValueAtTime(f, t);
-        g.gain.setValueAtTime(0.09, t);
+        g.gain.setValueAtTime(0.12, t);
         g.gain.exponentialRampToValueAtTime(0.0005, t + 0.22);
         osc.connect(g);
         g.connect(ctx.destination);
@@ -99,25 +113,32 @@ export default function AnimatedScreenBuddy({
     } catch (e) {}
   }, []);
 
-  // Speak medicine / custom prompt using browser speech synthesis
+  // Select clearest female voice (never fall back to male David/Mark/Ravi when female is available)
   const speakPrompt = useCallback((textToSpeak) => {
     try {
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(textToSpeak);
-      const voices = window.speechSynthesis.getVoices() || [];
-      const femaleVoice = voices.find(v =>
-        /female|zira|heera|neerja|samantha|google.*india|en-in/i.test(v.name + ' ' + v.lang)
-      );
-      if (femaleVoice) utter.voice = femaleVoice;
-      utter.rate = 0.98;
-      utter.pitch = 1.1;
+      const voices = voicesRef.current.length > 0
+        ? voicesRef.current
+        : (window.speechSynthesis.getVoices() || []);
+
+      const isNotMale = (v) => !/\b(david|mark|ravi|george|daniel|alex|james|male)\b/i.test(v.name);
+      const preferredFemale =
+        voices.find(v => /neerja|heera|google.*india.*female|aria|jenny/i.test(v.name) && isNotMale(v)) ||
+        voices.find(v => /zira|samantha|victoria|karen|google.*female|female/i.test(v.name) && isNotMale(v)) ||
+        voices.find(v => /en-in/i.test(v.lang) && isNotMale(v)) ||
+        voices.find(v => /^en/i.test(v.lang) && isNotMale(v));
+
+      if (preferredFemale) utter.voice = preferredFemale;
+      utter.rate = 0.96;
+      utter.pitch = 1.12;
+      utter.volume = 1.0;
       window.speechSynthesis.speak(utter);
     } catch (e) {}
   }, []);
 
-  // Flood-fill pure black studio background ONLY (max RGB < 13) seeded from top & left edges
-  // Keeps her black outfit, black hair, and white cloud 100% intact!
+  // Flood-fill pure black studio background ONLY (RGB < 13) + complete Gemini corner watermark removal
   const renderKeyedVideoFrame = useCallback(() => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -153,7 +174,6 @@ export default function AnimatedScreenBuddy({
     let head = 0;
     let tail = 0;
 
-    // Strict pure black threshold so black fabric (typically 15-40 RGB) is never touched
     const isStudioBlack = (idx) => {
       const p = idx * 4;
       return data[p] < 13 && data[p + 1] < 13 && data[p + 2] < 13;
@@ -166,14 +186,12 @@ export default function AnimatedScreenBuddy({
       }
     };
 
-    // Seed from top row (always pure black) and left column (safe clear background)
     for (let x = 0; x < targetW; x++) {
       enqueue(x);
     }
     for (let y = 0; y < targetH; y++) {
       enqueue(y * targetW);
     }
-    // Seed upper-right border only down to mid-height when subject is not clipping
     for (let y = 0; y < Math.floor(targetH * 0.55); y++) {
       enqueue(y * targetW + (targetW - 1));
     }
@@ -189,9 +207,11 @@ export default function AnimatedScreenBuddy({
       if (y < targetH - 1) enqueue(idx + targetW);
     }
 
-    const hideWatermark = video.currentTime > 1.3 && video.currentTime < 7.8;
-    const wmX = Math.floor(targetW * 0.90);
-    const wmY = Math.floor(targetH * 0.80);
+    // Gemini sparkle watermark sits in bottom-right corner (~87%-100% X, ~74%-100% Y)
+    const wmX = Math.floor(targetW * 0.87);
+    const wmY = Math.floor(targetH * 0.74);
+    const t = video.currentTime;
+    const clearCornerBoxCompletely = t > 1.05 && t < 7.95;
 
     for (let i = 0; i < total; i++) {
       const p = i * 4;
@@ -200,18 +220,24 @@ export default function AnimatedScreenBuddy({
         continue;
       }
 
-      if (hideWatermark) {
-        const x = i % targetW;
-        const y = (i - x) / targetW;
-        if (x >= wmX && y >= wmY) {
+      const x = i % targetW;
+      const y = (i - x) / targetW;
+
+      if (x >= wmX && y >= wmY) {
+        if (clearCornerBoxCompletely) {
+          data[p + 3] = 0;
+          continue;
+        }
+        // Even while girl walks near edge (t<=1.05 or t>=7.95), erase neutral gray sparkle pixels while keeping colorful dupatta
+        const r = data[p], g = data[p + 1], b = data[p + 2];
+        const maxCh = Math.max(r, g, b);
+        const minCh = Math.min(r, g, b);
+        if ((maxCh - minCh) < 16 && maxCh < 135) {
           data[p + 3] = 0;
           continue;
         }
       }
 
-      // Soft 1px feather along background edges
-      const x = i % targetW;
-      const y = (i - x) / targetW;
       const nearBg =
         (x > 0 && bgMask[i - 1] === 1) ||
         (x < targetW - 1 && bgMask[i + 1] === 1) ||
@@ -275,19 +301,20 @@ export default function AnimatedScreenBuddy({
         setCloudVisible((prev) => (prev ? prev : true));
       }
 
-      // For Medicine/Tablet mode: keep footsteps (0-2.05s), duck water voice at 2.1s & speak Tablet message
+      // Medicine mode: preserve walking footsteps & chime (0-2.1s), then mute water speech & speak tablet prompt
       if (isMedicine && phaseRef.current === 'entering') {
-        if (video.currentTime >= 2.05 && !spokenRef.current) {
+        if (video.currentTime >= 2.15 && !spokenRef.current) {
           spokenRef.current = true;
           video.muted = true;
           const spoken = customMessage?.trim()
             ? customMessage.trim()
-            : 'Hi! It is time to take your tablet and medicine!';
+            : 'Hi! It is time to take your medicine!';
           speakPrompt(spoken);
         }
       }
 
-      if (phaseRef.current === 'entering' && video.currentTime >= 4.45) {
+      // Pause cleanly at 4.88s so "Hi! It is time to drink water!" finishes 100% without getting cut off
+      if (phaseRef.current === 'entering' && video.currentTime >= 4.88) {
         video.pause();
         phaseRef.current = 'waiting_input';
         setStage('waiting_input');
@@ -318,7 +345,7 @@ export default function AnimatedScreenBuddy({
       setCloudVisible(false);
       setShowSnoozeOptions(false);
       try {
-        video.muted = isMedicine; // keep footsteps clean without water voice if medicine
+        video.muted = isMedicine;
         video.currentTime = isMedicine ? 6.95 : 5.42;
         video.play().catch(() => {});
       } catch (e) {
@@ -365,12 +392,12 @@ export default function AnimatedScreenBuddy({
   const cloudDisplayText = customMessage?.trim()
     ? customMessage.trim()
     : isMedicine
-      ? "It's time to take your tablet!"
+      ? "It's time to take your medicine!"
       : "It's time to drink water!";
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-start overflow-hidden select-none pointer-events-auto"
+      className="fixed inset-0 z-50 flex items-end justify-end overflow-hidden select-none pointer-events-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           phaseRef.current = 'closed';
@@ -395,11 +422,11 @@ export default function AnimatedScreenBuddy({
         }}
       />
 
-      {/* Left-anchored Girl Stage */}
-      <div className="relative pointer-events-auto w-[96vw] max-w-[700px] aspect-video flex items-end justify-start">
+      {/* Right-Side Bottom Stage (Appears right above laptop's bottom-right time/clock!) */}
+      <div className="relative pointer-events-auto w-[96vw] max-w-[680px] aspect-video flex items-end justify-end sm:mr-2 mb-0.5">
         <canvas
           ref={canvasRef}
-          className="w-full h-full object-contain object-left-bottom drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
+          className="w-full h-full object-contain object-right-bottom drop-shadow-[0_10px_28px_rgba(0,0,0,0.45)]"
         />
 
         {/* CUSTOM TEXT OR TABLET/MEDICINE OVERLAY ON THE CLOUD WHEN APPLICABLE */}
@@ -418,7 +445,7 @@ export default function AnimatedScreenBuddy({
                   onClick={handleDrinkOrDone}
                   className="bg-sky-500 hover:bg-sky-600 text-white font-bold text-[10px] sm:text-xs px-2.5 py-1.5 rounded-full shadow cursor-pointer active:scale-95 transition-all"
                 >
-                  {isMedicine ? 'Took tablet' : 'I drank water'}
+                  {isMedicine ? 'Took medicine' : 'I drank water'}
                 </button>
                 <button
                   type="button"
@@ -454,7 +481,7 @@ export default function AnimatedScreenBuddy({
 
         {/* Crisp Interactive Action Pills + Admin-Only 1m / 2m / 5m Snooze Options */}
         {stage === 'waiting_input' && (
-          <div className="absolute bottom-3 left-[46%] flex flex-col items-center gap-2 z-50">
+          <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2 z-50">
             {showSnoozeOptions && isAdmin && (
               <div className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-2.5 py-1.5 shadow-xl flex items-center gap-1.5 animate-in zoom-in-95 duration-150">
                 {[1, 2, 5].map((m) => (
@@ -476,7 +503,7 @@ export default function AnimatedScreenBuddy({
                 className="bg-cyan-500 hover:bg-cyan-400 text-white font-bold text-xs px-3.5 py-2 rounded-full shadow-lg flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all"
               >
                 {isMedicine ? <Pill size={13} /> : <Droplets size={13} />}
-                <span>{isMedicine ? 'Took tablet' : 'I drank water'}</span>
+                <span>{isMedicine ? 'Took medicine' : 'I drank water'}</span>
               </button>
               <button
                 type="button"

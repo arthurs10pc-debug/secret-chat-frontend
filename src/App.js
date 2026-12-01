@@ -2169,12 +2169,12 @@ export default function App() {
       osc.frequency.setValueAtTime(740, now);
       osc.frequency.exponentialRampToValueAtTime(987.77, now + 0.045);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.032, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      gain.gain.linearRampToValueAtTime(0.095, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
-      osc.stop(now + 0.145);
+      osc.stop(now + 0.165);
       setTimeout(() => { try { ctx.close(); } catch (err) {} }, 250);
     } catch (e) {}
   }, []);
