@@ -1101,7 +1101,15 @@ export default function App() {
     ];
   });
 
-  const [stealthMessages, setStealthMessages] = useState([]);
+  const [stealthMessages, setStealthMessages] = useState(() => {
+    try {
+      const cached = localStorage.getItem('stealth_messages_cache');
+      const parsed = cached ? JSON.parse(cached) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  });
   const [input, setInput] = useState('');
   const [replyTarget, setReplyTarget] = useState(null);
   const [activeReactionMsgId, setActiveReactionMsgId] = useState(null);
@@ -2221,7 +2229,7 @@ export default function App() {
     } catch(e) {}
   }, []);
 
-  // --- ULTRA-RELIABLE DUAL-PATH MESSAGE DISPATCHER (WEBSOCKET + REST FALLBACK) ---
+  // --- ULTRA-RELIABLE DUAL-PATH MESSAGE DISPATCHER (SOCKET ACK + AUTOMATIC REST FALLBACK) ---
   const dispatchStealthMessage = useCallback((msgPayload) => {
     const activeRole = roleRef.current || localStorage.getItem('stealth_role') || 'user';
     const payload = {
@@ -2230,26 +2238,57 @@ export default function App() {
       ...msgPayload
     };
 
-    let sentViaSocket = false;
-    if (socketRef.current && socketRef.current.connected) {
-      try {
-        socketRef.current.emit('send_stealth_msg', payload);
-        sentViaSocket = true;
-      } catch (e) {
-        console.warn("Socket send error:", e);
-      }
-    }
-
-    // If socket is disconnected, lagging, or drops, send via REST fallback immediately!
-    if (!sentViaSocket) {
+    let delivered = false;
+    const sendViaRest = () => {
+      if (delivered) return;
+      delivered = true;
       fetch(`${BACKEND_URL}/api/stealth-messages/send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
-      }).catch(err => {
-        console.warn("REST message send error:", err);
-      });
+      })
+        .then(r => r.json())
+        .then(res => {
+          if (res && res.success && res.message && payload.clientMsgId) {
+            setStealthMessages(prev => prev.map(m =>
+              (m.clientMsgId === payload.clientMsgId || m._id === payload.clientMsgId)
+                ? { ...m, _id: res.message._id, tempId: undefined, isDelivered: res.message.isDelivered }
+                : m
+            ));
+          }
+        })
+        .catch(err => {
+          console.warn("REST message send error:", err);
+        });
+    };
 
+    if (socketRef.current && socketRef.current.connected) {
+      let fallbackTimer = setTimeout(() => {
+        sendViaRest();
+      }, 2500);
+      try {
+        socketRef.current.emit('send_stealth_msg', payload, (ack) => {
+          clearTimeout(fallbackTimer);
+          if (ack && ack.success) {
+            delivered = true;
+            if (ack.message && payload.clientMsgId) {
+              setStealthMessages(prev => prev.map(m =>
+                (m.clientMsgId === payload.clientMsgId || m._id === payload.clientMsgId)
+                  ? { ...m, _id: ack.message._id, tempId: undefined, isDelivered: ack.message.isDelivered }
+                  : m
+              ));
+            }
+          } else {
+            sendViaRest();
+          }
+        });
+      } catch (e) {
+        clearTimeout(fallbackTimer);
+        console.warn("Socket send error:", e);
+        sendViaRest();
+      }
+    } else {
+      sendViaRest();
       if (socketRef.current && !socketRef.current.connected) {
         try { socketRef.current.connect(); } catch (err) {}
       }
@@ -2683,16 +2722,29 @@ export default function App() {
       reader.onloadend = () => {
         const base64Audio = reader.result;
         const encrypted = encryptText(base64Audio);
-        if (socketRef.current) {
-          socketRef.current.emit('send_stealth_msg', {
-            room: GLOBAL_ROOM,
-            role,
-            encryptedText: encrypted,
-            isMedia: true,
-            mediaType: 'audio'
-          });
-          playSentSound();
-        }
+        const tempId = 'temp_aud_' + Date.now();
+        const activeRole = roleRef.current || role || 'user';
+        const optMsg = {
+          _id: tempId,
+          clientMsgId: tempId,
+          tempId,
+          room: GLOBAL_ROOM,
+          senderRole: activeRole,
+          encryptedText: encrypted,
+          text: base64Audio,
+          timestamp: new Date().toISOString(),
+          timeFormatted: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          isMedia: true,
+          mediaType: 'audio'
+        };
+        setStealthMessages(prev => [...prev, optMsg]);
+        playSentSound();
+        dispatchStealthMessage({
+          encryptedText: encrypted,
+          isMedia: true,
+          mediaType: 'audio',
+          clientMsgId: tempId
+        });
       };
       reader.readAsDataURL(blob);
       setIsRecordingVoiceNote(false);
@@ -2865,18 +2917,31 @@ export default function App() {
     reader.onload = (event) => {
       const base64Data = event.target.result;
       const encrypted = encryptText(base64Data);
-
-      if (socketRef.current) {
-        socketRef.current.emit('send_stealth_msg', {
-          room: GLOBAL_ROOM,
-          role,
-          encryptedText: encrypted,
-          isMedia: true
-        });
-        playSentSound();
-        if (wpChatScrollRef.current) {
-          wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
-        }
+      const tempId = 'temp_img_' + Date.now();
+      const activeRole = roleRef.current || role || 'user';
+      const optMsg = {
+        _id: tempId,
+        clientMsgId: tempId,
+        tempId,
+        room: GLOBAL_ROOM,
+        senderRole: activeRole,
+        encryptedText: encrypted,
+        text: base64Data,
+        timestamp: new Date().toISOString(),
+        timeFormatted: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        isMedia: true,
+        mediaType: 'photo'
+      };
+      setStealthMessages(prev => [...prev, optMsg]);
+      playSentSound();
+      dispatchStealthMessage({
+        encryptedText: encrypted,
+        isMedia: true,
+        mediaType: 'photo',
+        clientMsgId: tempId
+      });
+      if (wpChatScrollRef.current) {
+        wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
       }
     };
     reader.readAsDataURL(file);
@@ -3892,18 +3957,6 @@ export default function App() {
       })
       .catch(() => {});
 
-    fetch(`${BACKEND_URL}/api/daily-tasks/sync`)
-      .then(r => r.json())
-      .then(data => {
-        if (data && data.success && Array.isArray(data.slots)) {
-          const activeDel = Array.isArray(data.deletedSlotIds) ? data.deletedSlotIds : JSON.parse(localStorage.getItem('stealth_deleted_slot_ids') || '[]');
-          const cleanSlots = sortSlotsByTime(data.slots.filter(s => s && !activeDel.includes(s.id)));
-          setDailySlots(cleanSlots);
-          try { localStorage.setItem('stealth_daily_slots', JSON.stringify(cleanSlots)); } catch(e) {}
-        }
-      })
-      .catch(() => {});
-
     // Active client-side evaluation for overdue missed slots (ONLY for today's past deadlines)
     try {
       const now = new Date();
@@ -3992,22 +4045,23 @@ export default function App() {
       }
     } catch(err) {}
 
-    if (socketRef.current) {
+    if (socketRef.current && socketRef.current.connected) {
       socketRef.current.emit('love_balance_action', { room: GLOBAL_ROOM, action: 'REQUEST_SYNC' });
-      socketRef.current.emit('daily_task_request_sync', { date: dailySelectedDate });
     }
-  }, [dailySelectedDate, dailySlots, handleLoveBalanceTransaction]);
+  }, [handleLoveBalanceTransaction]);
 
   useEffect(() => {
     checkDailyHabitInfractionsRef.current = checkDailyHabitInfractions;
   }, [checkDailyHabitInfractions]);
 
-  // Periodic Real-Time Sync Request from Backend (Every 20s)
+  // Periodic Real-Time Sync Request from Backend (Every 60s when visible, saving bandwidth)
   useEffect(() => {
     checkDailyHabitInfractions();
     const interval = setInterval(() => {
-      checkDailyHabitInfractions();
-    }, 20000);
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        checkDailyHabitInfractions();
+      }
+    }, 60000);
     return () => clearInterval(interval);
   }, [checkDailyHabitInfractions]);
 
@@ -4208,6 +4262,41 @@ export default function App() {
     });
   };
 
+  const dispatchDailyTaskSubmission = useCallback((submissionData) => {
+    if (!submissionData) return;
+    let delivered = false;
+    const sendTaskViaRest = () => {
+      if (delivered) return;
+      delivered = true;
+      fetch(`${BACKEND_URL}/api/daily-tasks/submit`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(submissionData)
+      }).catch(err => console.warn('REST daily_task_submit error:', err));
+    };
+
+    if (socketRef.current && socketRef.current.connected) {
+      const fallbackTimer = setTimeout(() => {
+        sendTaskViaRest();
+      }, 2500);
+      try {
+        socketRef.current.emit('daily_task_submit', submissionData, (ack) => {
+          clearTimeout(fallbackTimer);
+          if (ack && ack.success) {
+            delivered = true;
+          } else {
+            sendTaskViaRest();
+          }
+        });
+      } catch (err) {
+        clearTimeout(fallbackTimer);
+        sendTaskViaRest();
+      }
+    } else {
+      sendTaskViaRest();
+    }
+  }, []);
+
   const handleDailyImageSelected = async (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
@@ -4249,23 +4338,8 @@ export default function App() {
         return updated;
       });
 
-      // 2. Dual-channel socket emission for 100% reliable instant delivery
-      if (socketRef.current) {
-        socketRef.current.emit('daily_task_submit', submissionData);
-        socketRef.current.emit('love_balance_action', {
-          room: GLOBAL_ROOM,
-          action: 'DAILY_TASK_SUBMIT',
-          submission: submissionData,
-          senderRole: 'user',
-          timestamp: Date.now()
-        });
-        socketRef.current.emit('togepi_movie_chat', {
-          room: GLOBAL_ROOM,
-          senderRole: 'user',
-          text: '__TASK_SUBMIT__:' + JSON.stringify(submissionData),
-          timestamp: Date.now()
-        });
-      }
+      // 2. Socket Ack + automatic REST fallback (single optimized payload)
+      dispatchDailyTaskSubmission(submissionData);
 
       alert(`✨ Photo Proof for "${selectedSlot ? selectedSlot.title : 'Routine Task'}" attached!\n\nStatus is now Under Review (⏳) by Darsh. Points will be awarded once approved!`);
     } catch (err) {
@@ -4310,23 +4384,8 @@ export default function App() {
       return updated;
     });
 
-    // 2. Dual-channel socket emission for 100% reliable instant delivery
-    if (socketRef.current) {
-      socketRef.current.emit('daily_task_submit', submissionData);
-      socketRef.current.emit('love_balance_action', {
-        room: GLOBAL_ROOM,
-        action: 'DAILY_TASK_SUBMIT',
-        submission: submissionData,
-        senderRole: 'user',
-        timestamp: Date.now()
-      });
-      socketRef.current.emit('togepi_movie_chat', {
-        room: GLOBAL_ROOM,
-        senderRole: 'user',
-        text: '__TASK_SUBMIT__:' + JSON.stringify(submissionData),
-        timestamp: Date.now()
-      });
-    }
+    // 2. Socket Ack + automatic REST fallback (single optimized payload)
+    dispatchDailyTaskSubmission(submissionData);
 
     setDailyNoteInput('');
     setDailyImageProof('');
@@ -4823,13 +4882,25 @@ export default function App() {
 
   useEffect(() => {
     stealthMessagesRef.current = stealthMessages;
+    try {
+      const cacheable = stealthMessages
+        .filter(m => m && (!m.isMedia || (m.text && m.text.length < 150000)))
+        .slice(-80);
+      localStorage.setItem('stealth_messages_cache', JSON.stringify(cacheable));
+    } catch (e) {}
     if (streamContainerRef.current) {
       streamContainerRef.current.scrollTop = streamContainerRef.current.scrollHeight;
     }
     if (wpChatScrollRef.current) {
       wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
     }
-  }, [stealthMessages.length, isPeerTyping]);
+  }, [stealthMessages, isPeerTyping]);
+
+  useEffect(() => {
+    if (viewMode === 'daily_projects' && socketRef.current && isConnected) {
+      socketRef.current.emit('daily_task_request_sync', { date: dailySelectedDate });
+    }
+  }, [viewMode, isConnected, dailySelectedDate]);
 
   useEffect(() => {
     localStorage.setItem('stealth_conversations', JSON.stringify(conversations));
@@ -4866,6 +4937,7 @@ export default function App() {
 
     socketRef.current.on('connect', () => {
       setIsConnected(true);
+      const currentRole = roleRef.current || localStorage.getItem('stealth_role') || 'user';
       if (socketRef.current) {
         const curDeleted = JSON.parse(localStorage.getItem('stealth_deleted_slot_ids') || '[]');
         const curDelTxs = JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
@@ -4874,12 +4946,11 @@ export default function App() {
           action: 'REQUEST_SYNC',
           deletedSlotIds: curDeleted,
           deletedTransactionIds: curDelTxs,
-          senderRole: roleRef.current || 'user',
+          senderRole: currentRole,
           timestamp: Date.now()
         });
         socketRef.current.emit('daily_task_request_sync', { date: dailySelectedDate });
       }
-      const currentRole = localStorage.getItem('stealth_role') || 'user';
       socketRef.current.emit('join_room', { room: GLOBAL_ROOM, role: currentRole });
       const savedUser = JSON.parse(localStorage.getItem('stealth_user_profile') || 'null');
       if (savedUser && savedUser.email) {
@@ -4890,6 +4961,19 @@ export default function App() {
           text: `__USER_ANNOUNCE__:${JSON.stringify(savedUser)}`
         });
       }
+      // Flush any unsynced optimistic local messages created while offline/reconnecting
+      const unsyncedMsgs = (stealthMessagesRef.current || []).filter(m => m && m.tempId && m.encryptedText);
+      unsyncedMsgs.forEach(m => {
+        socketRef.current.emit('send_stealth_msg', {
+          room: GLOBAL_ROOM,
+          role: m.senderRole || currentRole,
+          encryptedText: m.encryptedText,
+          isMedia: Boolean(m.isMedia),
+          mediaType: m.mediaType,
+          replyRefId: m.replyRefId || null,
+          clientMsgId: m.clientMsgId || m.tempId
+        });
+      });
       socketRef.current.emit('request_users_directory');
       socketRef.current.emit('couple_game_get_state', { gameId: 'tictactoe' });
       socketRef.current.emit('couple_game_get_state', { gameId: 'ludo' });
@@ -5147,9 +5231,16 @@ export default function App() {
         isPinned: Boolean(m.isPinned),
         isStarred: Boolean(m.isStarred)
       }));
-      setStealthMessages(parsed);
+      setStealthMessages(prev => {
+        if (parsed.length === 0 && Array.isArray(prev) && prev.length > 0) {
+          return prev;
+        }
+        const pendingLocal = (prev || []).filter(m =>
+          m && m.tempId && !parsed.some(s => s._id === m._id || (s.clientMsgId && s.clientMsgId === m.clientMsgId))
+        );
+        return [...parsed, ...pendingLocal];
+      });
       markMessagesAsSeen();
-      checkDailyHabitInfractions(parsed);
     });
 
     socketRef.current.on('update_message_pinned', ({ messageId, isPinned }) => {
@@ -5913,9 +6004,12 @@ export default function App() {
       setIsPeerTyping(false);
       const text = decryptText(data.encryptedText);
       const myCurrentRole = roleRef.current || localStorage.getItem('stealth_role') || 'user';
+      const isMeAdmin = (myCurrentRole === 'parent' || myCurrentRole === 'admin' || myCurrentRole === 'H');
+      const isSenderAdmin = (data.senderRole === 'parent' || data.senderRole === 'admin' || data.senderRole === 'H');
+      const isFromCounterpart = isMeAdmin !== isSenderAdmin;
       const isCurrentlyStealth = viewModeRef.current === 'stealth' || isWhatsAppViewRef.current;
       const isTabActive = typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true;
-      const shouldAutoSeen = isCurrentlyStealth && isTabActive && data.senderRole !== myCurrentRole;
+      const shouldAutoSeen = isCurrentlyStealth && isTabActive && isFromCounterpart;
 
       const formatted = {
         ...data,
@@ -5942,12 +6036,10 @@ export default function App() {
           copy[existingIdx] = { ...formatted, tempId: undefined };
           return copy;
         }
-        const next = [...prev, formatted];
-        try { checkDailyHabitInfractions(next); } catch(e) {}
-        return next;
+        return [...prev, formatted];
       });
 
-      if (data.senderRole !== myCurrentRole) {
+      if (isFromCounterpart) {
         playReceiveSound();
         if (shouldAutoSeen && socketRef.current) {
           socketRef.current.emit('mark_seen', { room: GLOBAL_ROOM, viewerRole: myCurrentRole });
