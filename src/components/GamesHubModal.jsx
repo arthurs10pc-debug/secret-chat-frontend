@@ -17,7 +17,10 @@ export default function GamesHubModal({
   const oppName = isCurrentAdmin ? activeDoraName : 'Darsh';
 
   return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-3 sm:p-4 font-sans animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-3 sm:p-4 font-sans animate-in fade-in duration-200"
+      onClick={(e) => { if (e.target === e.currentTarget && onClose) onClose(); }}
+    >
       <div className="bg-[#141414] border-2 border-indigo-500/60 rounded-3xl max-w-md w-full p-5 sm:p-6 text-center shadow-2xl relative space-y-4 animate-in zoom-in-95 duration-200">
         
         {/* HEADER */}

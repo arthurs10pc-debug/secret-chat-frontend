@@ -1184,7 +1184,7 @@ export default function App() {
   const pendingRestoreRef = useRef(null);
 
   const [isBotOpen, setIsBotOpen] = useState(false);
-  const [botTab, setBotTab] = useState('buddy');
+  const [botTab, setBotTab] = useState('instant');
   const [customMsg, setCustomMsg] = useState('');
   const [schedMsg, setSchedMsg] = useState('');
   const [schedTime1, setSchedTime1] = useState('');
@@ -1192,47 +1192,19 @@ export default function App() {
   const [scheduledJobs, setScheduledJobs] = useState([]);
   const [incomingAlert, setIncomingAlert] = useState(null);
 
-  // Animated Screen Mascot (Hydration Water Buddy) - Testing Mode (Admin Only)
+  // Animated Screen Mascot (Hydration Water / Tablet Buddy) - Testing Mode (Admin Only)
   const [isBuddyActive, setIsBuddyActive] = useState(false);
-  const [buddyMessage, setBuddyMessage] = useState('Dora, time to drink water! Stay hydrated & fresh 💧');
+  const [buddyMessage, setBuddyMessage] = useState('');
   const [buddyType, setBuddyType] = useState('water');
-  const [buddyGender, setBuddyGender] = useState(() => {
-    const saved = localStorage.getItem('stealth_buddy_gender');
-    return ['video_girl', 'custom_girl', 'custom_boy'].includes(saved) ? saved : 'video_girl';
-  });
-  const [buddyWalkSpeed, setBuddyWalkSpeed] = useState(() => {
-    return localStorage.getItem('stealth_buddy_speed') || 'slow';
-  });
   const [buddyIntervalMinutes, setBuddyIntervalMinutes] = useState(0);
-  const [buddySongUrl, setBuddySongUrl] = useState('');
-  const [buddyCustomImages, setBuddyCustomImages] = useState(() => {
-    try {
-      return {
-        girl: localStorage.getItem('stealth_buddy_custom_girl_img') || '',
-        boy: localStorage.getItem('stealth_buddy_custom_boy_img') || ''
-      };
-    } catch (e) {
-      return { girl: '', boy: '' };
-    }
-  });
 
-  const handleTriggerBuddyTest = (customText, type = 'water', songUrl = '', gender = 'video_girl', walkSpeed = 'slow', customImages = null) => {
-    if (customText) setBuddyMessage(customText);
-    if (type) setBuddyType(type);
-    if (songUrl !== undefined) setBuddySongUrl(songUrl);
-    if (customImages) setBuddyCustomImages(customImages);
-    if (gender) {
-      setBuddyGender(gender);
-      try { localStorage.setItem('stealth_buddy_gender', gender); } catch(e) {}
-    }
-    if (walkSpeed) {
-      setBuddyWalkSpeed(walkSpeed);
-      try { localStorage.setItem('stealth_buddy_speed', walkSpeed); } catch(e) {}
-    }
+  const handleTriggerBuddyTest = (customText = '', type = 'water') => {
+    setBuddyMessage(customText || '');
+    setBuddyType(type || 'water');
     setIsBuddyActive(false);
     setTimeout(() => {
       setIsBuddyActive(true);
-    }, 120);
+    }, 100);
   };
 
   useEffect(() => {
@@ -9189,7 +9161,10 @@ export default function App() {
       {/* SECURITY PIN GATE MODAL FOR UPGRADE VIEW WITH INSTANT AUTO-UNLOCK & ANIMATION */}
       {/* IOS INSTALLATION HELPER GUIDE MODAL */}
       {showIosInstallGuide && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[999999] flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div
+          className="fixed inset-0 bg-black/85 backdrop-blur-md z-[999999] flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={(e) => { if (e.target === e.currentTarget) setShowIosInstallGuide(false); }}
+        >
           <div className="bg-[#141414] border border-emerald-500/50 rounded-3xl w-full max-w-sm p-6 shadow-2xl space-y-4 font-sans text-center">
             <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center mx-auto text-2xl">
               📱
@@ -9226,7 +9201,10 @@ export default function App() {
       )}
 
       {showPinModal && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+        <div
+          className="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-in fade-in duration-200"
+          onClick={(e) => { if (e.target === e.currentTarget) setShowPinModal(false); }}
+        >
           <div className="bg-[#141414] border border-emerald-500/55 rounded-3xl w-full max-w-sm p-6 shadow-2xl space-y-5 text-center font-sans transform animate-in zoom-in-95 duration-200">
             <div className="w-14 h-14 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mx-auto">
               <Lock size={26} />
@@ -13244,7 +13222,10 @@ export default function App() {
 
         {/* ADMIN CALL RECORDINGS VAULT MODAL WITH PLAY, DOWNLOAD & DELETE */}
         {showAdminRecordingsModal && role === 'parent' && (
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={(e) => { if (e.target === e.currentTarget) setShowAdminRecordingsModal(false); }}
+          >
             <div className="bg-[#141414] border border-rose-500/40 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4 font-sans text-left">
               <div className="flex items-center justify-between border-b border-[#222] pb-3">
                 <div className="flex items-center gap-2 text-rose-400 font-bold text-sm">
@@ -13305,7 +13286,10 @@ export default function App() {
         )}
 
         {activeViewImage && (
-          <div className="fixed inset-0 bg-black/90 backdrop-blur-md z-50 flex flex-col items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/90 backdrop-blur-md z-50 flex flex-col items-center justify-center p-4"
+            onClick={(e) => { if (e.target === e.currentTarget) handleCloseViewOnce(); }}
+          >
             <div className="bg-[#141414] border border-[#2e2e2e] rounded-2xl max-w-xl w-full p-4 flex flex-col items-center space-y-4 shadow-2xl">
               <div className="w-full flex items-center justify-between text-xs text-gray-400 border-b border-[#222] pb-2 font-mono">
                 <span className="text-emerald-400 font-bold flex items-center gap-1">
@@ -13507,16 +13491,13 @@ export default function App() {
           setBuddyIntervalMinutes={setBuddyIntervalMinutes}
         />
 
-        {/* ANIMATED SCREEN MASCOT (HYDRATION WATER BUDDY) - STRICTLY ADMIN TESTING ONLY */}
+        {/* ANIMATED SCREEN MASCOT (HYDRATION WATER / TABLET BUDDY) - STRICTLY ADMIN TESTING ONLY */}
         {role === 'parent' && (
           <AnimatedScreenBuddy
             isActive={isBuddyActive}
-            gender={buddyGender}
-            walkSpeed={buddyWalkSpeed}
-            recipientName={activeDoraName || "Dora"}
-            customSongUrl={buddySongUrl}
+            role={role}
+            reminderType={buddyType}
             customMessage={buddyMessage}
-            customImages={buddyCustomImages}
             onSnooze={(mins = 10) => {
               setIsBuddyActive(false);
               setTimeout(() => setIsBuddyActive(true), mins * 60 * 1000);

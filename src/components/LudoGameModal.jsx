@@ -598,7 +598,10 @@ export default function LudoGameModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-2 sm:p-3 overflow-y-auto font-sans animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col items-center justify-center p-2 sm:p-3 overflow-y-auto font-sans animate-in fade-in duration-200"
+      onClick={(e) => { if (e.target === e.currentTarget && onClose) onClose(); }}
+    >
       <div className="w-full max-w-[420px] bg-[#121212] border-2 border-amber-500/50 rounded-3xl p-3 sm:p-4 shadow-2xl relative space-y-2.5 my-auto">
         
         {/* HEADER BAR */}

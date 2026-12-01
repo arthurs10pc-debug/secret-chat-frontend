@@ -267,7 +267,10 @@ export default function CircularVideoNoteModal({
   const strokeDashoffset = circumference - (progressPercent * circumference);
 
   return (
-    <div className="fixed inset-0 z-[99999] bg-black/95 backdrop-blur-xl flex flex-col items-center justify-between p-4 sm:p-6 animate-in fade-in duration-200 select-none">
+    <div
+      className="fixed inset-0 z-[99999] bg-black/95 backdrop-blur-xl flex flex-col items-center justify-between p-4 sm:p-6 animate-in fade-in duration-200 select-none"
+      onClick={(e) => { if (e.target === e.currentTarget && onClose) onClose(); }}
+    >
       
       {/* WHITE FLASH ANIMATION ON PHOTO CAPTURE */}
       {isFlashing && (

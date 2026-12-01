@@ -12,7 +12,10 @@ export default function ClearConfirmModal({
   if (!showClearConfirmModal) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[999999] flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 bg-black/85 backdrop-blur-md z-[999999] flex items-center justify-center p-4 animate-in fade-in duration-200"
+      onClick={(e) => { if (e.target === e.currentTarget) setShowClearConfirmModal(false); }}
+    >
       <div className="bg-[#141414] border-2 border-rose-500/60 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4 text-left font-sans animate-in zoom-in-95 duration-200">
         <div className="flex items-center justify-between border-b border-[#262626] pb-3">
           <div className="flex items-center gap-2.5">

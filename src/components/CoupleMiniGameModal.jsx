@@ -169,7 +169,10 @@ export default function CoupleMiniGameModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200 font-sans">
+    <div
+      className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200 font-sans"
+      onClick={(e) => { if (e.target === e.currentTarget && onClose) onClose(); }}
+    >
       <div className="bg-[#141414] border-2 border-purple-500/70 rounded-3xl max-w-sm w-full p-5 text-center shadow-2xl relative space-y-4 animate-in zoom-in-95 duration-200">
         
         {/* HEADER */}

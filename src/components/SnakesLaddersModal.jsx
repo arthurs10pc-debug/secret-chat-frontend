@@ -418,7 +418,10 @@ export default function SnakesLaddersModal({
   const aOffsetY = isSameTile ? 1.8 : 0;
 
   return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-2 sm:p-4 font-sans animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 bg-black/85 backdrop-blur-md z-[99999] flex items-center justify-center p-2 sm:p-4 font-sans animate-in fade-in duration-200"
+      onClick={(e) => { if (e.target === e.currentTarget && onClose) onClose(); }}
+    >
       <div className="bg-[#121214] border-2 border-amber-500/60 rounded-3xl max-w-xl w-full p-3 sm:p-5 text-center shadow-2xl relative flex flex-col max-h-[96vh] overflow-y-auto scrollbar-none animate-in zoom-in-95 duration-200">
 
         {/* HEADER BAR */}
