@@ -7,6 +7,7 @@ export default function GamesHubModal({
   onOpenLudo,
   onOpenTicTacToe,
   onOpenSnakes,
+  onOpenUno,
   role,
   activeDoraName
 }) {
@@ -115,6 +116,34 @@ export default function GamesHubModal({
             </div>
 
             <div className="text-emerald-400 font-black text-sm group-hover:translate-x-1 transition-transform">
+              ➔
+            </div>
+          </div>
+
+          {/* GAME 3: UNO ROYALE 2P */}
+          <div
+            onClick={() => { onClose(); if (onOpenUno) onOpenUno(); }}
+            className="group relative overflow-hidden rounded-2xl border border-red-500/40 bg-gradient-to-br from-red-950/80 via-rose-900/50 to-amber-950/60 hover:border-red-400 p-4 cursor-pointer active:scale-[0.98] transition-all flex items-center justify-between gap-3 shadow-lg"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-red-600 via-rose-500 to-amber-500 flex items-center justify-center shadow-lg shrink-0 group-hover:scale-110 transition-transform overflow-hidden p-1.5 border border-white/25">
+                <img src="/uno/ui/logo.png" alt="UNO" className="w-full h-full object-contain drop-shadow" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-sm sm:text-base font-black text-white">UNO Royale 2P</h3>
+                  <span className="text-[9px] bg-red-500/20 text-red-300 border border-red-500/40 px-2 py-0.5 rounded-full font-bold">NEW</span>
+                </div>
+                <p className="text-[11px] text-gray-300 mt-0.5">
+                  Classic cards, Wild +4, Skip, Reverse & UNO shout with real SFX!
+                </p>
+                <div className="flex items-center gap-2 mt-1.5 text-[10px] font-bold text-amber-300">
+                  <span>• Stack +2 / +4</span>
+                  <span>• ₹2 & ₹4 Win Pot</span>
+                </div>
+              </div>
+            </div>
+            <div className="text-red-400 font-black text-sm group-hover:translate-x-1 transition-transform">
               ➔
             </div>
           </div>

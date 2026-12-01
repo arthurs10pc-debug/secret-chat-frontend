@@ -58,6 +58,7 @@ const CoupleMiniGameModal = lazy(() => import('./components/CoupleMiniGameModal'
 const LudoGameModal = lazy(() => import('./components/LudoGameModal'));
 const GamesHubModal = lazy(() => import('./components/GamesHubModal'));
 const SnakesLaddersModal = lazy(() => import('./components/SnakesLaddersModal'));
+const UnoGameModal = lazy(() => import('./components/UnoGameModal'));
 
 const getEmbedUrl = (server, imdbId) => {
   const cleanId = imdbId.trim();
@@ -701,9 +702,11 @@ export default function App() {
   const [showCoupleMiniGameModal, setShowCoupleMiniGameModal] = useState(false);
   const [showLudoModal, setShowLudoModal] = useState(false);
   const [showSnakesModal, setShowSnakesModal] = useState(false);
+  const [showUnoModal, setShowUnoModal] = useState(false);
   const [showGamesHubModal, setShowGamesHubModal] = useState(false);
   const [incomingGameChallenge, setIncomingGameChallenge] = useState(null);
   const [snakesGameState, setSnakesGameState] = useState(null);
+  const [unoGameState, setUnoGameState] = useState(null);
 
   // Authoritative real-time game states (millisecond sync across both phones)
   const [tictactoeState, setTictactoeState] = useState({
@@ -2372,6 +2375,7 @@ export default function App() {
   modalHistoryRef.current = {
     showLudoModal,
     showSnakesModal,
+    showUnoModal,
     showCoupleMiniGameModal,
     showGamesHubModal,
     showLoveBalanceModal,
@@ -2395,6 +2399,7 @@ export default function App() {
     const current = {
       showLudoModal,
       showSnakesModal,
+      showUnoModal,
       showCoupleMiniGameModal,
       showGamesHubModal,
       showLoveBalanceModal,
@@ -2421,6 +2426,7 @@ export default function App() {
   }, [
     showLudoModal,
     showSnakesModal,
+    showUnoModal,
     showCoupleMiniGameModal,
     showGamesHubModal,
     showLoveBalanceModal,
@@ -2445,6 +2451,8 @@ export default function App() {
         setShowLudoModal(false);
       } else if (s.showSnakesModal) {
         setShowSnakesModal(false);
+      } else if (s.showUnoModal) {
+        setShowUnoModal(false);
       } else if (s.showCoupleMiniGameModal) {
         setShowCoupleMiniGameModal(false);
       } else if (s.showGamesHubModal) {
@@ -5055,6 +5063,8 @@ export default function App() {
       socketRef.current.emit('request_users_directory');
       socketRef.current.emit('couple_game_get_state', { gameId: 'tictactoe' });
       socketRef.current.emit('couple_game_get_state', { gameId: 'ludo' });
+      socketRef.current.emit('couple_game_get_state', { gameId: 'snakes' });
+      socketRef.current.emit('couple_game_get_state', { gameId: 'uno' });
       markMessagesAsSeen();
     });
 
@@ -5363,7 +5373,9 @@ export default function App() {
     socketRef.current.on('launch_game_session', (gameObj) => {
       setIncomingGameChallenge(null);
       const targetG = (gameObj && (gameObj.id || gameObj.game || gameObj)) || '';
-      if (targetG === 'snakes') {
+      if (targetG === 'uno') {
+        setShowUnoModal(true);
+      } else if (targetG === 'snakes') {
         setShowSnakesModal(true);
       } else if (targetG === 'ludo') {
         setShowLudoModal(true);
@@ -5384,12 +5396,12 @@ export default function App() {
       setIncomingGameChallenge(inviteData);
       playReceiveSound();
 
-      const gameLabel = inviteData.game === 'snakes' ? 'Snakes & Ladders 🐍' : (inviteData.game === 'ludo' ? 'Ludo Royale' : 'Tic-Tac-Toe');
+      const gameLabel = inviteData.game === 'uno' ? 'UNO Royale 🃏' : (inviteData.game === 'snakes' ? 'Snakes & Ladders 🐍' : (inviteData.game === 'ludo' ? 'Ludo Royale' : 'Tic-Tac-Toe'));
       const betLabel = inviteData.betAmount ? ` (₹${Number(inviteData.betAmount).toFixed(2)})` : '';
       dispatchUnifiedNotification({
         title: `🎲 ${inviteData.challenger} Challenged You!`,
         body: `${gameLabel}${betLabel} • Tap to play!`,
-        icon: inviteData.game === 'snakes' ? '🐍' : (inviteData.game === 'ludo' ? '🎲' : '⚔️'),
+        icon: inviteData.game === 'uno' ? '🃏' : (inviteData.game === 'snakes' ? '🐍' : (inviteData.game === 'ludo' ? '🎲' : '⚔️')),
         type: 'game',
         onClickAction: () => {
           setIncomingGameChallenge(null);
@@ -5397,7 +5409,8 @@ export default function App() {
             socketRef.current.emit('couple_game_accept', { game: inviteData.game, id: inviteData.game });
             socketRef.current.emit('couple_game_invite_clear');
           }
-          if (inviteData.game === 'snakes') setShowSnakesModal(true);
+          if (inviteData.game === 'uno') setShowUnoModal(true);
+          else if (inviteData.game === 'snakes') setShowSnakesModal(true);
           else if (inviteData.game === 'ludo') setShowLudoModal(true);
           else setShowCoupleMiniGameModal(true);
         }
@@ -5410,7 +5423,7 @@ export default function App() {
 
     const handleIncomingGameBroadcast = (data) => {
       if (!data) return;
-      const targetGame = data.gameId || (data.board ? 'tictactoe' : 'ludo');
+      const targetGame = data.gameId || (data.hands ? 'uno' : (data.players ? 'snakes' : (data.board ? 'tictactoe' : 'ludo')));
       const state = data.state || data;
       
       if (targetGame === 'tictactoe') {
@@ -5445,6 +5458,25 @@ export default function App() {
           scores: state.scores || prev?.scores,
           betAmount: state.betAmount !== undefined ? state.betAmount : prev?.betAmount,
           winner: state.winner !== undefined ? state.winner : prev?.winner
+        }));
+      } else if (targetGame === 'uno') {
+        setUnoGameState(prev => ({
+          ...prev,
+          hands: state.hands ? { H: [...(state.hands.H || [])], A: [...(state.hands.A || [])] } : prev?.hands,
+          drawPile: state.drawPile ? [...state.drawPile] : prev?.drawPile,
+          discardPile: state.discardPile ? [...state.discardPile] : prev?.discardPile,
+          currentCard: state.currentCard !== undefined ? state.currentCard : prev?.currentCard,
+          activeColor: state.activeColor || prev?.activeColor,
+          stack: state.stack !== undefined ? state.stack : prev?.stack,
+          choosingColor: state.choosingColor !== undefined ? state.choosingColor : prev?.choosingColor,
+          unoCalled: state.unoCalled || prev?.unoCalled,
+          pendingDrawnCard: state.pendingDrawnCard !== undefined ? state.pendingDrawnCard : prev?.pendingDrawnCard,
+          turn: state.turn || prev?.turn,
+          statusMsg: state.statusMsg || prev?.statusMsg,
+          scores: state.scores || prev?.scores,
+          betAmount: state.betAmount !== undefined ? state.betAmount : prev?.betAmount,
+          winner: state.winner !== undefined ? state.winner : prev?.winner,
+          lastEvent: state.lastEvent !== undefined ? state.lastEvent : prev?.lastEvent
         }));
       }
     };
@@ -5483,6 +5515,24 @@ export default function App() {
           scores: state.scores || { H: 0, A: 0 },
           betAmount: state.betAmount !== undefined ? state.betAmount : 2.0,
           winner: state.winner || null
+        });
+      } else if (gameId === 'uno') {
+        setUnoGameState({
+          hands: state.hands ? { H: [...(state.hands.H || [])], A: [...(state.hands.A || [])] } : { H: [], A: [] },
+          drawPile: state.drawPile ? [...state.drawPile] : [],
+          discardPile: state.discardPile ? [...state.discardPile] : [],
+          currentCard: state.currentCard || null,
+          activeColor: state.activeColor || 'RED',
+          stack: state.stack || 0,
+          choosingColor: state.choosingColor || null,
+          unoCalled: state.unoCalled || { H: false, A: false },
+          pendingDrawnCard: state.pendingDrawnCard || null,
+          turn: state.turn || 'H',
+          statusMsg: state.statusMsg || 'UNO ready! Darsh plays first.',
+          scores: state.scores || { H: 0, A: 0 },
+          betAmount: state.betAmount !== undefined ? state.betAmount : 2.0,
+          winner: state.winner || null,
+          lastEvent: state.lastEvent || null
         });
       }
     });
@@ -6907,7 +6957,7 @@ export default function App() {
     const isCurrentAdmin = (role === 'parent' || role === 'admin');
     const myName = isCurrentAdmin ? 'Darsh' : activeDoraName;
     const oppName = isCurrentAdmin ? activeDoraName : 'Darsh';
-    const gameLabel = gameType === 'ludo' ? 'Ludo Royale (2P)' : 'Couple Tic-Tac-Toe';
+    const gameLabel = gameType === 'uno' ? 'UNO Royale (2P) 🃏' : (gameType === 'snakes' ? 'Snakes & Ladders 🐍' : (gameType === 'ludo' ? 'Ludo Royale (2P)' : 'Couple Tic-Tac-Toe'));
     const betLabel = bet > 0 ? ` (₹${bet.toFixed(2)} Bet)` : ' (Friendly Match)';
     const inviteMsg = `[GAME_CHALLENGE:${gameType}] ${myName} challenged ${oppName} to ${gameLabel}${betLabel}! Tap to join!`;
 
@@ -6937,7 +6987,9 @@ export default function App() {
       socketRef.current.emit('couple_game_accept', { game: g, id: g });
       socketRef.current.emit('couple_game_invite_clear');
     }
-    if (g === 'snakes') {
+    if (g === 'uno') {
+      setShowUnoModal(true);
+    } else if (g === 'snakes') {
       setShowSnakesModal(true);
     } else if (g === 'ludo') {
       setShowLudoModal(true);
@@ -6963,7 +7015,7 @@ export default function App() {
 
   const handleGameAction = useCallback((payload) => {
     if (!payload) return;
-    const targetGame = payload.gameId || (payload.board ? 'tictactoe' : 'ludo');
+    const targetGame = payload.gameId || (payload.hands ? 'uno' : (payload.players ? 'snakes' : (payload.board ? 'tictactoe' : 'ludo')));
     if (targetGame === 'tictactoe') {
       setTictactoeState(prev => ({
         ...prev,
@@ -6985,6 +7037,11 @@ export default function App() {
         scores: payload.scores || prev.scores,
         betAmount: payload.betAmount !== undefined ? payload.betAmount : prev.betAmount,
         winner: payload.winner !== undefined ? payload.winner : prev.winner
+      }));
+    } else if (targetGame === 'uno') {
+      setUnoGameState(prev => ({
+        ...prev,
+        ...payload
       }));
     }
     if (socketRef.current) {
@@ -8175,6 +8232,14 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowUnoModal(true)}
+                  className="w-full bg-gradient-to-r from-red-600 via-rose-600 to-amber-500 hover:from-red-500 hover:to-amber-400 text-white p-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-95 transition-all"
+                >
+                  <span className="text-sm">🃏</span>
+                  <span>UNO Royale 2P</span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowCoupleMiniGameModal(true)}
                   className="w-full bg-gradient-to-r from-purple-700 via-indigo-600 to-purple-800 hover:from-purple-600 hover:to-indigo-500 text-white p-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-95 transition-all"
                 >
@@ -8882,10 +8947,10 @@ export default function App() {
                         ) : cleanBody && cleanBody.includes('[GAME_CHALLENGE:') ? (
                           <div className="bg-gradient-to-r from-purple-950/80 via-indigo-950/80 to-purple-950/80 border border-purple-500/50 rounded-2xl p-3 space-y-2 text-left my-1 shadow-lg select-none">
                             <div className="flex items-center gap-2">
-                              <span className="text-2xl">{cleanBody.includes('snakes') ? '🐍' : (cleanBody.includes('ludo') ? '🎲' : '⚔️')}</span>
+                              <span className="text-2xl">{cleanBody.includes('uno') ? '🃏' : (cleanBody.includes('snakes') ? '🐍' : (cleanBody.includes('ludo') ? '🎲' : '⚔️'))}</span>
                               <div>
                                 <h4 className="text-xs font-black text-amber-300">
-                                  {cleanBody.includes('snakes') ? 'Snakes & Ladders Match' : (cleanBody.includes('ludo') ? 'Ludo Royale Challenge' : 'Couple Tic-Tac-Toe Duel')}
+                                  {cleanBody.includes('uno') ? 'UNO Royale Match' : (cleanBody.includes('snakes') ? 'Snakes & Ladders Match' : (cleanBody.includes('ludo') ? 'Ludo Royale Challenge' : 'Couple Tic-Tac-Toe Duel'))}
                                 </h4>
                                 <p className="text-[11px] text-gray-300">
                                   {cleanBody.replace(/\[GAME_CHALLENGE:[^\]]+\]\s*/, '')}
@@ -8896,7 +8961,8 @@ export default function App() {
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                if (cleanBody.includes('snakes')) setShowSnakesModal(true);
+                                if (cleanBody.includes('uno')) setShowUnoModal(true);
+                                else if (cleanBody.includes('snakes')) setShowSnakesModal(true);
                                 else if (cleanBody.includes('ludo')) setShowLudoModal(true);
                                 else setShowCoupleMiniGameModal(true);
                               }}
@@ -10267,13 +10333,14 @@ export default function App() {
                                     <button 
                                       type="button" 
                                       onClick={() => {
-                                        if (cleanBody.includes('snakes')) setShowSnakesModal(true);
+                                        if (cleanBody.includes('uno')) setShowUnoModal(true);
+                                        else if (cleanBody.includes('snakes')) setShowSnakesModal(true);
                                         else if (cleanBody.includes('ludo')) setShowLudoModal(true);
                                         else setShowCoupleMiniGameModal(true);
                                       }}
                                       className="inline-flex items-center gap-1.5 bg-gradient-to-r from-amber-500 to-yellow-500 text-black font-black px-2.5 py-1 rounded-lg text-xs cursor-pointer shadow hover:from-amber-400 hover:to-yellow-400 active:scale-95 transition-all"
                                     >
-                                      <span>{cleanBody.includes('snakes') ? '🐍 Join Snakes & Ladders' : (cleanBody.includes('ludo') ? '🎲 Join Ludo Royale' : '⚔️ Join Tic-Tac-Toe')}</span>
+                                      <span>{cleanBody.includes('uno') ? '🃏 Join UNO Royale' : (cleanBody.includes('snakes') ? '🐍 Join Snakes & Ladders' : (cleanBody.includes('ludo') ? '🎲 Join Ludo Royale' : '⚔️ Join Tic-Tac-Toe'))}</span>
                                       <span className="text-[10px] bg-black/20 px-1.5 py-0.2 rounded font-mono font-bold">PLAY</span>
                                     </button>
                                   ) : (
@@ -13413,7 +13480,7 @@ export default function App() {
           <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[100000] w-[calc(100vw-24px)] max-w-sm sm:max-w-md bg-[#181a20]/95 backdrop-blur-2xl border border-white/20 text-white p-3 sm:p-3.5 rounded-[26px] shadow-[0_12px_40px_rgba(0,0,0,0.7)] flex items-center justify-between gap-2.5 font-sans animate-in fade-in slide-in-from-top-3 duration-300 box-border overflow-hidden">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <div className="w-11 h-11 rounded-full bg-white/10 shadow-[inset_0_2px_4px_rgba(0,0,0,0.5),0_1px_2px_rgba(255,255,255,0.15)] border border-white/20 flex items-center justify-center shrink-0 text-2xl">
-                {incomingGameChallenge.game === 'ludo' ? '🎲' : '⚔️'}
+                {incomingGameChallenge.game === 'uno' ? '🃏' : (incomingGameChallenge.game === 'snakes' ? '🐍' : (incomingGameChallenge.game === 'ludo' ? '🎲' : '⚔️'))}
               </div>
               <div className="text-left min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1">
@@ -13423,7 +13490,7 @@ export default function App() {
                   <span className="text-[10px] text-gray-400 font-medium shrink-0">Just now</span>
                 </div>
                 <p className="text-[11px] sm:text-xs text-gray-300 truncate mt-0.5">
-                  {incomingGameChallenge.game === 'ludo' ? 'Ludo Royale (2P)' : 'Tic-Tac-Toe'}
+                  {incomingGameChallenge.game === 'uno' ? 'UNO Royale (2P)' : (incomingGameChallenge.game === 'snakes' ? 'Snakes & Ladders' : (incomingGameChallenge.game === 'ludo' ? 'Ludo Royale (2P)' : 'Tic-Tac-Toe'))}
                   {incomingGameChallenge.betAmount ? ` • ₹${incomingGameChallenge.betAmount} Bet` : ' • Friendly'}
                 </p>
               </div>
@@ -13455,6 +13522,7 @@ export default function App() {
           onOpenLudo={() => setShowLudoModal(true)}
           onOpenTicTacToe={() => setShowCoupleMiniGameModal(true)}
           onOpenSnakes={() => setShowSnakesModal(true)}
+          onOpenUno={() => setShowUnoModal(true)}
           role={role}
           activeDoraName={activeDoraName}
         />
@@ -13480,6 +13548,18 @@ export default function App() {
           activeDoraName={activeDoraName}
           onSendChatInvite={handleSendChatGameInvite}
           gameState={snakesGameState}
+        />
+
+        {/* 2-PLAYER LIVE UNO ROYALE MODAL */}
+        <UnoGameModal
+          isOpen={showUnoModal}
+          onClose={() => setShowUnoModal(false)}
+          socketRef={socketRef}
+          role={role}
+          activeDoraName={activeDoraName}
+          onSendChatInvite={handleSendChatGameInvite}
+          gameState={unoGameState}
+          onAction={handleGameAction}
         />
 
         {/* REAL-TIME COUPLE MINI-GAME: TIC-TAC-TOE WITH POINTS BETTING */}
