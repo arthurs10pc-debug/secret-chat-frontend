@@ -1197,18 +1197,30 @@ export default function App() {
   const [buddyMessage, setBuddyMessage] = useState('Dora, time to drink water! Stay hydrated & fresh 💧');
   const [buddyType, setBuddyType] = useState('water');
   const [buddyGender, setBuddyGender] = useState(() => {
-    return localStorage.getItem('stealth_buddy_gender') || 'pixel_boy';
+    const saved = localStorage.getItem('stealth_buddy_gender');
+    return ['video_girl', 'custom_girl', 'custom_boy'].includes(saved) ? saved : 'video_girl';
   });
   const [buddyWalkSpeed, setBuddyWalkSpeed] = useState(() => {
     return localStorage.getItem('stealth_buddy_speed') || 'slow';
   });
   const [buddyIntervalMinutes, setBuddyIntervalMinutes] = useState(0);
   const [buddySongUrl, setBuddySongUrl] = useState('');
+  const [buddyCustomImages, setBuddyCustomImages] = useState(() => {
+    try {
+      return {
+        girl: localStorage.getItem('stealth_buddy_custom_girl_img') || '',
+        boy: localStorage.getItem('stealth_buddy_custom_boy_img') || ''
+      };
+    } catch (e) {
+      return { girl: '', boy: '' };
+    }
+  });
 
-  const handleTriggerBuddyTest = (customText, type = 'water', songUrl = '', gender = 'pixel_boy', walkSpeed = 'slow') => {
+  const handleTriggerBuddyTest = (customText, type = 'water', songUrl = '', gender = 'video_girl', walkSpeed = 'slow', customImages = null) => {
     if (customText) setBuddyMessage(customText);
     if (type) setBuddyType(type);
     if (songUrl !== undefined) setBuddySongUrl(songUrl);
+    if (customImages) setBuddyCustomImages(customImages);
     if (gender) {
       setBuddyGender(gender);
       try { localStorage.setItem('stealth_buddy_gender', gender); } catch(e) {}
@@ -2178,16 +2190,20 @@ export default function App() {
   const playReceiveSound = useCallback(() => {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc1.type = 'sine'; osc2.type = 'sine';
-      osc1.frequency.setValueAtTime(523.25, ctx.currentTime);
-      osc2.frequency.setValueAtTime(659.25, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.09, ctx.currentTime);
-      osc1.connect(gain); osc2.connect(gain); gain.connect(ctx.destination);
-      osc1.start(ctx.currentTime); osc1.stop(ctx.currentTime + 0.08);
-      osc2.start(ctx.currentTime + 0.08); osc2.stop(ctx.currentTime + 0.28);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(740, now);
+      osc.frequency.exponentialRampToValueAtTime(987.77, now + 0.045);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.032, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.145);
+      setTimeout(() => { try { ctx.close(); } catch (err) {} }, 250);
     } catch (e) {}
   }, []);
 
@@ -2911,13 +2927,11 @@ export default function App() {
     setIsThinking(false);
   };
 
-  const processAndSendImage = (file) => {
+  const processAndSendImage = useCallback((file) => {
     if (!file || !file.type.startsWith('image/')) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const base64Data = event.target.result;
+    const sendBase64Photo = (base64Data) => {
       const encrypted = encryptText(base64Data);
-      const tempId = 'temp_img_' + Date.now();
+      const tempId = 'temp_img_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       const activeRole = roleRef.current || role || 'user';
       const optMsg = {
         _id: tempId,
@@ -2944,8 +2958,74 @@ export default function App() {
         wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
       }
     };
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const rawData = event.target.result;
+      // Optimize large pasted screenshots (>450KB) for fast delivery while keeping sharp clarity
+      if (rawData && rawData.length > 450000) {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1440;
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDim || h > maxDim) {
+            if (w > h) {
+              h = Math.round((h * maxDim) / w);
+              w = maxDim;
+            } else {
+              w = Math.round((w * maxDim) / h);
+              h = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+          sendBase64Photo(canvas.toDataURL('image/jpeg', 0.86));
+        };
+        img.onerror = () => sendBase64Photo(rawData);
+        img.src = rawData;
+      } else {
+        sendBase64Photo(rawData);
+      }
+    };
     reader.readAsDataURL(file);
-  };
+  }, [dispatchStealthMessage, playSentSound, role]);
+
+  const handleChatPaste = useCallback((e) => {
+    const isStealthChatActive = viewModeRef.current === 'stealth' || isWhatsAppViewRef.current;
+    if (!isStealthChatActive) return;
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items || items.length === 0) return;
+
+    let handled = false;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item && item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          if (!handled) {
+            e.preventDefault();
+            handled = true;
+          }
+          processAndSendImage(file);
+        }
+      }
+    }
+  }, [processAndSendImage]);
+
+  useEffect(() => {
+    const onGlobalPaste = (e) => {
+      // Avoid double firing if event already originated from an input/textarea with onPaste
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      handleChatPaste(e);
+    };
+    window.addEventListener('paste', onGlobalPaste);
+    return () => window.removeEventListener('paste', onGlobalPaste);
+  }, [handleChatPaste]);
 
   const handleSelectLocalFile = (e) => {
     const file = e.target.files && e.target.files[0];
@@ -9051,6 +9131,7 @@ export default function App() {
                 rows={1}
                 value={input}
                 onChange={handleInputChange}
+                onPaste={handleChatPaste}
                 onFocus={() => {
                   if (wpChatScrollRef.current) {
                     wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
@@ -13102,6 +13183,7 @@ export default function App() {
                     type="text"
                     value={input}
                     onChange={handleInputChange}
+                    onPaste={handleChatPaste}
                     placeholder={
                       viewMode === 'stealth' 
                         ? (replyTarget ? `Reply to ${replyTarget.senderRole}...` : "Schema entry... (/gpt to exit)") 
@@ -13433,6 +13515,12 @@ export default function App() {
             walkSpeed={buddyWalkSpeed}
             recipientName={activeDoraName || "Dora"}
             customSongUrl={buddySongUrl}
+            customMessage={buddyMessage}
+            customImages={buddyCustomImages}
+            onSnooze={(mins = 10) => {
+              setIsBuddyActive(false);
+              setTimeout(() => setIsBuddyActive(true), mins * 60 * 1000);
+            }}
             onDismiss={() => setIsBuddyActive(false)}
           />
         )}

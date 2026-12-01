@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Bot, X, Droplets, Sparkles, Heart, Clock, Play, CheckCircle2 } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { Bot, X, Play, CheckCircle2, Camera } from 'lucide-react';
 import { GLOBAL_ROOM } from '../constants';
 
 export default function DarshAssistantBot({
@@ -24,48 +24,86 @@ export default function DarshAssistantBot({
 }) {
   const [buddyType, setBuddyType] = useState('water');
   const [buddyGender, setBuddyGender] = useState(() => {
-    return localStorage.getItem('stealth_buddy_gender') || 'pixel_boy';
+    const saved = localStorage.getItem('stealth_buddy_gender');
+    return ['video_girl', 'custom_girl', 'custom_boy'].includes(saved) ? saved : 'video_girl';
   });
   const [buddyWalkSpeed, setBuddyWalkSpeed] = useState(() => {
     return localStorage.getItem('stealth_buddy_speed') || 'slow';
   });
-  const [buddyCustomText, setBuddyCustomText] = useState('Dora, time to drink water! Stay hydrated & fresh 💧');
+  const [buddyCustomText, setBuddyCustomText] = useState("It's time to drink water! 💧");
   const [buddySongInput, setBuddySongInput] = useState('');
   const [scheduledSuccessMsg, setScheduledSuccessMsg] = useState('');
+  const [customImages, setCustomImages] = useState(() => {
+    try {
+      return {
+        girl: localStorage.getItem('stealth_buddy_custom_girl_img') || '',
+        boy: localStorage.getItem('stealth_buddy_custom_boy_img') || ''
+      };
+    } catch (e) {
+      return { girl: '', boy: '' };
+    }
+  });
+
+  const girlImgInputRef = useRef(null);
+  const boyImgInputRef = useRef(null);
 
   const handleSelectGender = (g) => {
     setBuddyGender(g);
-    try { localStorage.setItem('stealth_buddy_gender', g); } catch(e) {}
+    try { localStorage.setItem('stealth_buddy_gender', g); } catch (e) {}
   };
 
   const handleSelectSpeed = (s) => {
     setBuddyWalkSpeed(s);
-    try { localStorage.setItem('stealth_buddy_speed', s); } catch(e) {}
+    try { localStorage.setItem('stealth_buddy_speed', s); } catch (e) {}
+  };
+
+  const handleCustomImageUpload = (which, e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxH = 520;
+        let w = img.width;
+        let h = img.height;
+        if (h > maxH) {
+          w = Math.round((w * maxH) / h);
+          h = maxH;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        // Preserve PNG alpha if user uploads transparent cutout!
+        const isPng = file.type === 'image/png';
+        const compressed = isPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.88);
+        setCustomImages(prev => {
+          const next = { ...prev, [which]: compressed };
+          try {
+            localStorage.setItem(
+              which === 'girl' ? 'stealth_buddy_custom_girl_img' : 'stealth_buddy_custom_boy_img',
+              compressed
+            );
+          } catch (err) {}
+          return next;
+        });
+        handleSelectGender(which === 'girl' ? 'custom_girl' : 'custom_boy');
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+    if (e.target) e.target.value = '';
   };
 
   if (role !== 'parent') return null;
 
   const presets = [
-    {
-      type: 'water',
-      label: '💧 Water',
-      msg: 'Dora, time to drink water! Stay hydrated & fresh 💧'
-    },
-    {
-      type: 'medicine',
-      label: '💊 Medicine',
-      msg: "Health Reminder: Don't forget your medicine & vitamins! 💊"
-    },
-    {
-      type: 'stretch',
-      label: '🧘 Stretch',
-      msg: 'Time for a 5-minute study break! Stretch and relax 🌸'
-    },
-    {
-      type: 'love',
-      label: '💖 Sweet',
-      msg: 'Darsh Reminder: You are doing amazing today! Keep smiling 💕'
-    }
+    { type: 'water', emoji: '💧', title: 'Water', msg: "It's time to drink water! 💧" },
+    { type: 'medicine', emoji: '💊', title: 'Medicine', msg: "Time for your medicine & vitamins! 💊" },
+    { type: 'stretch', emoji: '🧘', title: 'Stretch', msg: '5-minute break! Stretch & relax 🌸' },
+    { type: 'love', emoji: '💖', title: 'Sweet', msg: 'You are doing amazing! Keep smiling 💕' }
   ];
 
   const handleSelectPreset = (p) => {
@@ -76,18 +114,18 @@ export default function DarshAssistantBot({
   const handleStartInterval = (mins) => {
     if (setBuddyIntervalMinutes) {
       setBuddyIntervalMinutes(mins);
-      setScheduledSuccessMsg(mins ? `Every ${mins} min reminder scheduled!` : 'Interval cleared');
-      setTimeout(() => setScheduledSuccessMsg(''), 3000);
+      setScheduledSuccessMsg(mins ? `⏰ ${mins}m` : '⏹️');
+      setTimeout(() => setScheduledSuccessMsg(''), 2000);
     }
   };
 
   return (
     <div className="absolute bottom-16 right-4 sm:bottom-6 sm:right-6 z-40">
-      <button 
+      <button
         type="button"
         onClick={() => setIsBotOpen(!isBotOpen)}
         className="bg-[#212121] hover:bg-[#2c2c2c] border border-[#333] p-3.5 rounded-full shadow-2xl text-emerald-400 cursor-pointer active:scale-90 transition-transform relative group"
-        title="Admin Bot & Mascot Lounge"
+        title="🤖"
       >
         <Bot size={20} />
         {buddyIntervalMinutes > 0 && (
@@ -96,275 +134,271 @@ export default function DarshAssistantBot({
       </button>
 
       {isBotOpen && (
-        <div className="absolute bottom-14 right-0 w-88 max-w-[92vw] bg-[#121212] border border-[#282828] rounded-2xl p-4 shadow-2xl space-y-3 font-sans animate-in zoom-in-95 duration-150">
-          <div className="flex justify-between items-center text-xs font-semibold text-white pb-1.5 border-b border-[#222]">
-            <div className="flex gap-1.5 overflow-x-auto scrollbar-none">
+        <div className="absolute bottom-14 right-0 w-72 max-w-[90vw] bg-[#121212]/95 backdrop-blur-xl border border-[#2a2a2a] rounded-2xl p-3 shadow-2xl space-y-2.5 font-sans animate-in zoom-in-95 duration-150">
+          {/* COMPACT ICON TABS */}
+          <div className="flex justify-between items-center pb-1.5 border-b border-[#222]">
+            <div className="flex gap-1.5">
               <button
                 type="button"
                 onClick={() => setBotTab('buddy')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
-                  botTab === 'buddy' ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40' : 'text-gray-400 hover:text-white'
+                title="Reminder Buddy"
+                className={`px-2.5 py-1 rounded-lg text-sm cursor-pointer transition-colors ${
+                  botTab === 'buddy' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'text-gray-400 hover:bg-white/5'
                 }`}
               >
-                Mascot Buddy
+                🎬
               </button>
               <button
                 type="button"
                 onClick={() => setBotTab('instant')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                  botTab === 'instant' ? 'bg-[#252525] text-cyan-400' : 'text-gray-400 hover:text-white'
+                title="Instant Bubble"
+                className={`px-2.5 py-1 rounded-lg text-sm cursor-pointer transition-colors ${
+                  botTab === 'instant' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' : 'text-gray-400 hover:bg-white/5'
                 }`}
               >
-                Instant
+                ⚡
               </button>
               <button
                 type="button"
                 onClick={() => setBotTab('schedule')}
-                className={`px-2 py-1 rounded-lg text-[11px] font-medium cursor-pointer transition-colors ${
-                  botTab === 'schedule' ? 'bg-[#252525] text-amber-400' : 'text-gray-400 hover:text-white'
+                title="Schedule Alarm"
+                className={`px-2.5 py-1 rounded-lg text-sm cursor-pointer transition-colors ${
+                  botTab === 'schedule' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'text-gray-400 hover:bg-white/5'
                 }`}
               >
-                Schedule
+                ⏰
               </button>
             </div>
-            <button 
+            <button
               type="button"
-              onClick={() => setIsBotOpen(false)} 
+              onClick={() => setIsBotOpen(false)}
               className="text-gray-400 hover:text-white p-1 cursor-pointer"
+              title="Close"
             >
               <X size={15} />
             </button>
           </div>
 
-          {/* TAB 1: ANIMATED MASCOT BUDDY (HYDRATION WATER BUDDY LIKE VIDEO) */}
+          {/* HIDDEN IMAGE PICKERS FOR USER'S CUSTOM GIRL / BOY ART */}
+          <input
+            ref={girlImgInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => handleCustomImageUpload('girl', e)}
+          />
+          <input
+            ref={boyImgInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => handleCustomImageUpload('boy', e)}
+          />
+
+          {/* TAB 1: ULTRA-CLEAN EMOJI-SIGN BUDDY PANEL */}
           {botTab === 'buddy' && (
-            <div className="space-y-3 text-left">
-              {/* TESTING MODE NOTICE */}
-              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 text-[11px] text-amber-300 flex items-start gap-2">
-                <span className="text-base shrink-0">🟡</span>
-                <div>
-                  <span className="font-bold block">Testing Mode (Admin Only):</span>
-                  <span>Abhi testing ke liye yeh animation sirf aapki (Admin) screen par aayega. Dora ki screen par kuch nahi dikhega.</span>
-                </div>
-              </div>
+            <div className="space-y-2.5 text-left">
+              {/* CHARACTER ROW: 🎬 Video Girl | 👧 Custom Girl Image | 👦 Custom Boy Image */}
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSelectGender('video_girl')}
+                  title="Video Girl (Same to Same with Audio)"
+                  className={`py-2 rounded-xl border text-lg flex items-center justify-center gap-0.5 cursor-pointer transition-all ${
+                    buddyGender === 'video_girl'
+                      ? 'bg-cyan-500/25 border-cyan-400 shadow ring-1 ring-cyan-400'
+                      : 'bg-[#1a1a1a] border-[#2a2a2a] hover:bg-[#222]'
+                  }`}
+                >
+                  <span>🎬</span>
+                  <span>👧</span>
+                </button>
 
-              {/* GENDER / CHARACTER SELECTION (PIXEL ART & REALISTIC OPTIONS) */}
-              <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
-                  Character Chuniye (Screen ke bahar RIGHT SIDE se chalkar aayega):
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={() => handleSelectGender('pixel_boy')}
-                    className={`py-2 px-2.5 rounded-xl border text-xs font-bold flex items-center justify-start gap-2 cursor-pointer transition-all ${
-                      buddyGender === 'pixel_boy'
-                        ? 'bg-emerald-600/30 text-emerald-300 border-emerald-500 shadow-md ring-1 ring-emerald-400'
-                        : 'bg-[#181818] text-gray-400 border-[#2a2a2a] hover:bg-[#202020]'
+                    onClick={() => {
+                      if (!customImages.girl) {
+                        girlImgInputRef.current && girlImgInputRef.current.click();
+                      } else {
+                        handleSelectGender('custom_girl');
+                      }
+                    }}
+                    title="Girl (Upload / Select Your Image)"
+                    className={`w-full py-2 rounded-xl border text-lg flex items-center justify-center gap-1 cursor-pointer transition-all ${
+                      buddyGender === 'custom_girl'
+                        ? 'bg-pink-500/25 border-pink-400 shadow ring-1 ring-pink-400'
+                        : 'bg-[#1a1a1a] border-[#2a2a2a] hover:bg-[#222]'
                     }`}
                   >
-                    <span className="text-base shrink-0">👾</span>
-                    <div className="text-left min-w-0">
-                      <span className="block truncate">Pixel Hero Boy</span>
-                      <span className="text-[9px] text-emerald-400 font-mono block">Video Reel Style</span>
-                    </div>
+                    {customImages.girl ? (
+                      <img src={customImages.girl} alt="" className="w-6 h-6 rounded-md object-cover" />
+                    ) : (
+                      <span>👧</span>
+                    )}
                   </button>
-
                   <button
                     type="button"
-                    onClick={() => handleSelectGender('pixel_girl')}
-                    className={`py-2 px-2.5 rounded-xl border text-xs font-bold flex items-center justify-start gap-2 cursor-pointer transition-all ${
-                      buddyGender === 'pixel_girl'
-                        ? 'bg-pink-600/30 text-pink-300 border-pink-500 shadow-md ring-1 ring-pink-400'
-                        : 'bg-[#181818] text-gray-400 border-[#2a2a2a] hover:bg-[#202020]'
-                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      girlImgInputRef.current && girlImgInputRef.current.click();
+                    }}
+                    title="Upload Girl Image"
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-pink-600 hover:bg-pink-500 text-white flex items-center justify-center shadow cursor-pointer"
                   >
-                    <span className="text-base shrink-0">👾</span>
-                    <div className="text-left min-w-0">
-                      <span className="block truncate">Pixel Dora Girl</span>
-                      <span className="text-[9px] text-pink-400 font-mono block">Video Reel Style</span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectGender('boy')}
-                    className={`py-2 px-2.5 rounded-xl border text-xs font-bold flex items-center justify-start gap-2 cursor-pointer transition-all ${
-                      buddyGender === 'boy'
-                        ? 'bg-blue-600/30 text-blue-300 border-blue-500 shadow-md ring-1 ring-blue-400'
-                        : 'bg-[#181818] text-gray-400 border-[#2a2a2a] hover:bg-[#202020]'
-                    }`}
-                  >
-                    <span className="text-base shrink-0">👦</span>
-                    <div className="text-left min-w-0">
-                      <span className="block truncate">Hero Boy</span>
-                      <span className="text-[9px] text-blue-400 font-mono block">Vijay/Suriya</span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectGender('girl')}
-                    className={`py-2 px-2.5 rounded-xl border text-xs font-bold flex items-center justify-start gap-2 cursor-pointer transition-all ${
-                      buddyGender === 'girl'
-                        ? 'bg-purple-600/30 text-purple-300 border-purple-500 shadow-md ring-1 ring-purple-400'
-                        : 'bg-[#181818] text-gray-400 border-[#2a2a2a] hover:bg-[#202020]'
-                    }`}
-                  >
-                    <span className="text-base shrink-0">👧</span>
-                    <div className="text-left min-w-0">
-                      <span className="block truncate">Cute Girl</span>
-                      <span className="text-[9px] text-purple-400 font-mono block">Dora Look</span>
-                    </div>
+                    <Camera size={10} />
                   </button>
                 </div>
-              </div>
 
-              {/* WALK SPEED: DHEERE DHEERE REAL WALK vs NORMAL */}
-              <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
-                  Walk Pace (Video jaisa dheere dheere chalna):
-                </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={() => handleSelectSpeed('slow')}
-                    className={`py-1.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                      buddyWalkSpeed === 'slow'
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-500 shadow-sm ring-1 ring-amber-400/50'
-                        : 'bg-[#181818] text-gray-400 border-[#2a2a2a] hover:bg-[#202020]'
+                    onClick={() => {
+                      if (!customImages.boy) {
+                        boyImgInputRef.current && boyImgInputRef.current.click();
+                      } else {
+                        handleSelectGender('custom_boy');
+                      }
+                    }}
+                    title="Boy (Upload / Select Your Image)"
+                    className={`w-full py-2 rounded-xl border text-lg flex items-center justify-center gap-1 cursor-pointer transition-all ${
+                      buddyGender === 'custom_boy'
+                        ? 'bg-blue-500/25 border-blue-400 shadow ring-1 ring-blue-400'
+                        : 'bg-[#1a1a1a] border-[#2a2a2a] hover:bg-[#222]'
                     }`}
                   >
-                    <span>🐢</span>
-                    <span>Dheere Dheere (Real Walk)</span>
+                    {customImages.boy ? (
+                      <img src={customImages.boy} alt="" className="w-6 h-6 rounded-md object-cover" />
+                    ) : (
+                      <span>👦</span>
+                    )}
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleSelectSpeed('normal')}
-                    className={`py-1.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
-                      buddyWalkSpeed === 'normal'
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500 shadow-sm ring-1 ring-cyan-400/50'
-                        : 'bg-[#181818] text-gray-400 border-[#2a2a2a] hover:bg-[#202020]'
-                    }`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      boyImgInputRef.current && boyImgInputRef.current.click();
+                    }}
+                    title="Upload Boy Image"
+                    className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shadow cursor-pointer"
                   >
-                    <span>⚡</span>
-                    <span>Normal Walk</span>
+                    <Camera size={10} />
                   </button>
                 </div>
               </div>
 
-              {/* Action Presets */}
-              <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1.5">
-                  Select Reminder Preset:
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {presets.map((p) => (
-                    <button
-                      key={p.type}
-                      type="button"
-                      onClick={() => handleSelectPreset(p)}
-                      className={`text-xs py-1.5 px-2 rounded-xl border text-left flex items-center gap-1.5 font-medium cursor-pointer transition-all ${
-                        buddyType === p.type
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                          : 'bg-[#181818] text-gray-300 border-[#2a2a2a] hover:bg-[#202020]'
-                      }`}
-                    >
-                      <span>{p.label}</span>
-                    </button>
-                  ))}
-                </div>
+              {/* WALK PACE ROW (FOR CUSTOM IMAGES) + EMOJI PRESETS */}
+              <div className="grid grid-cols-6 gap-1.5">
+                {presets.map((p) => (
+                  <button
+                    key={p.type}
+                    type="button"
+                    onClick={() => handleSelectPreset(p)}
+                    title={p.title}
+                    className={`py-1.5 rounded-xl border text-base flex items-center justify-center cursor-pointer transition-all ${
+                      buddyType === p.type
+                        ? 'bg-emerald-500/25 border-emerald-400'
+                        : 'bg-[#1a1a1a] border-[#2a2a2a] hover:bg-[#222]'
+                    }`}
+                  >
+                    {p.emoji}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => handleSelectSpeed('slow')}
+                  title="Slow Walk"
+                  className={`py-1.5 rounded-xl border text-base flex items-center justify-center cursor-pointer transition-all ${
+                    buddyWalkSpeed === 'slow'
+                      ? 'bg-amber-500/25 border-amber-400'
+                      : 'bg-[#1a1a1a] border-[#2a2a2a] hover:bg-[#222]'
+                  }`}
+                >
+                  🐢
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSpeed('normal')}
+                  title="Fast Walk"
+                  className={`py-1.5 rounded-xl border text-base flex items-center justify-center cursor-pointer transition-all ${
+                    buddyWalkSpeed === 'normal'
+                      ? 'bg-cyan-500/25 border-cyan-400'
+                      : 'bg-[#1a1a1a] border-[#2a2a2a] hover:bg-[#222]'
+                  }`}
+                >
+                  ⚡
+                </button>
               </div>
 
-              {/* Custom Speech Text */}
-              <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
-                  Mascot Speech Message:
-                </label>
-                <textarea 
-                  rows={2}
+              {/* COMPACT MESSAGE INPUT (HIDDEN FOR VIDEO_GIRL SINCE VIDEO HAS ITS OWN DIALOG, SHOWN FOR CUSTOM) */}
+              {buddyGender !== 'video_girl' && (
+                <input
+                  type="text"
                   value={buddyCustomText}
                   onChange={(e) => setBuddyCustomText(e.target.value)}
-                  placeholder="Type message for mascot..."
-                  className="w-full bg-[#1a1a1a] text-xs p-2.5 rounded-xl outline-none border border-[#333] text-white resize-none focus:border-emerald-500/50"
+                  placeholder="💬..."
+                  className="w-full bg-[#1a1a1a] text-xs px-2.5 py-2 rounded-xl outline-none border border-[#2c2c2c] text-white focus:border-emerald-500/50"
                 />
-              </div>
+              )}
 
-              {/* Quick Interval Timer */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                    Auto-Interval Schedule:
-                  </label>
-                  {buddyIntervalMinutes > 0 && (
-                    <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-                      Active: {buddyIntervalMinutes}m
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {[15, 30, 60, 120].map((mins) => (
-                    <button
-                      key={mins}
-                      type="button"
-                      onClick={() => handleStartInterval(buddyIntervalMinutes === mins ? 0 : mins)}
-                      className={`flex-1 text-[11px] py-1.5 rounded-lg border font-mono font-bold transition-all cursor-pointer ${
-                        buddyIntervalMinutes === mins
-                          ? 'bg-emerald-500 text-black border-emerald-400'
-                          : 'bg-[#1a1a1a] text-gray-300 border-[#333] hover:bg-[#252525]'
-                      }`}
-                    >
-                      {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
-                    </button>
-                  ))}
-                  {buddyIntervalMinutes > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => handleStartInterval(0)}
-                      className="text-[10px] px-2 py-1.5 bg-rose-500/20 text-rose-300 border border-rose-500/40 rounded-lg hover:bg-rose-500/30 cursor-pointer"
-                      title="Turn off recurring timer"
-                    >
-                      Stop
-                    </button>
-                  )}
-                </div>
-                {scheduledSuccessMsg && (
-                  <p className="text-[11px] text-emerald-400 mt-1 flex items-center gap-1">
-                    <CheckCircle2 size={12} /> {scheduledSuccessMsg}
-                  </p>
+              {/* INTERVAL TIMER PILLS */}
+              <div className="flex items-center gap-1">
+                {[15, 30, 60, 120].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => handleStartInterval(buddyIntervalMinutes === mins ? 0 : mins)}
+                    className={`flex-1 text-[11px] py-1.5 rounded-lg border font-mono font-bold transition-all cursor-pointer ${
+                      buddyIntervalMinutes === mins
+                        ? 'bg-emerald-500 text-black border-emerald-400'
+                        : 'bg-[#1a1a1a] text-gray-300 border-[#2c2c2c] hover:bg-[#252525]'
+                    }`}
+                  >
+                    {mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                  </button>
+                ))}
+                {buddyIntervalMinutes > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleStartInterval(0)}
+                    className="text-xs px-2 py-1.5 bg-rose-500/20 text-rose-300 border border-rose-500/40 rounded-lg hover:bg-rose-500/30 cursor-pointer"
+                    title="Stop"
+                  >
+                    ⏹️
+                  </button>
                 )}
               </div>
+              {scheduledSuccessMsg && (
+                <p className="text-[11px] text-emerald-400 flex items-center gap-1">
+                  <CheckCircle2 size={12} /> {scheduledSuccessMsg}
+                </p>
+              )}
 
-              {/* Optional Custom Song URL */}
-              <div>
-                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">
-                  Optional Song URL (Song badme bata sakte hain, abhi groovy upbeat beat bajegi):
-                </label>
+              {/* OPTIONAL SONG INPUT FOR CUSTOM IMAGE MODE */}
+              {buddyGender !== 'video_girl' && (
                 <input
                   type="text"
                   value={buddySongInput}
                   onChange={(e) => setBuddySongInput(e.target.value)}
-                  placeholder="Paste audio / song URL (optional)..."
-                  className="w-full bg-[#1a1a1a] text-xs p-2 rounded-xl outline-none border border-[#333] text-white focus:border-cyan-500/50"
+                  placeholder="🎵 URL..."
+                  className="w-full bg-[#1a1a1a] text-xs px-2.5 py-1.5 rounded-xl outline-none border border-[#2c2c2c] text-white focus:border-cyan-500/50"
                 />
-              </div>
+              )}
 
-              {/* TEST POPUP BUTTON */}
-              <button 
+              {/* COMPACT PLAY / TEST BUTTON */}
+              <button
                 type="button"
                 onClick={() => {
                   if (handleTriggerBuddyTest) {
-                    handleTriggerBuddyTest(buddyCustomText, buddyType, buddySongInput, buddyGender, buddyWalkSpeed);
+                    handleTriggerBuddyTest(buddyCustomText, buddyType, buddySongInput, buddyGender, buddyWalkSpeed, customImages);
                     setIsBotOpen(false);
                   }
                 }}
-                className="w-full bg-gradient-to-r from-blue-600 via-cyan-600 to-teal-500 hover:from-blue-500 hover:to-teal-400 text-white font-extrabold text-xs py-3 rounded-xl cursor-pointer shadow-xl active:scale-95 transition-all flex items-center justify-center gap-2"
+                title="Play Reminder"
+                className="w-full bg-gradient-to-r from-cyan-600 to-teal-500 hover:from-cyan-500 hover:to-teal-400 text-white font-bold text-sm py-2.5 rounded-xl cursor-pointer shadow-lg active:scale-95 transition-all flex items-center justify-center gap-2"
               >
-                <Play size={14} fill="currentColor" />
-                <span>
-                  Test {buddyGender.startsWith('pixel') ? '👾 Pixel' : ''} {buddyGender.includes('girl') ? '👧 Girl' : '👦 Boy'} Walk-In ({buddyWalkSpeed === 'slow' ? '🐢 Dheere Dheere' : '⚡ Normal'} + Right Entry)
-                </span>
+                <Play size={15} fill="currentColor" />
+                <span>{buddyGender === 'video_girl' ? '🎬 👧' : buddyGender === 'custom_girl' ? '👧' : '👦'}</span>
               </button>
             </div>
           )}
@@ -372,14 +406,14 @@ export default function DarshAssistantBot({
           {/* TAB 2: INSTANT ALERT */}
           {botTab === 'instant' && (
             <div className="space-y-2.5">
-              <textarea 
+              <textarea
                 rows={3}
                 value={customMsg}
                 onChange={(e) => setCustomMsg(e.target.value)}
-                placeholder="Type instant bubble message..."
+                placeholder="💬..."
                 className="w-full bg-[#1e1e1e] text-xs p-2.5 rounded-lg outline-none border border-[#333] text-white resize-none"
               />
-              <button 
+              <button
                 type="button"
                 onClick={() => {
                   if (customMsg && socketRef.current) {
@@ -388,51 +422,42 @@ export default function DarshAssistantBot({
                     setIsBotOpen(false);
                   }
                 }}
-                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs py-2.5 rounded-lg font-medium cursor-pointer transition-colors"
+                className="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs py-2 rounded-lg font-medium cursor-pointer transition-colors"
               >
-                Broadcast Now
+                ⚡
               </button>
             </div>
           )}
 
           {/* TAB 3: SCHEDULE ALERT */}
           {botTab === 'schedule' && (
-            <form onSubmit={handleScheduleAlertSubmit} className="space-y-2.5 text-xs text-left">
-              <textarea 
+            <form onSubmit={handleScheduleAlertSubmit} className="space-y-2 text-xs text-left">
+              <textarea
                 rows={2}
                 required
                 value={schedMsg}
                 onChange={(e) => setSchedMsg(e.target.value)}
-                placeholder="Message for bubble alarm..."
-                className="w-full bg-[#1e1e1e] text-xs p-2.5 rounded-lg outline-none border border-[#333] text-white resize-none"
+                placeholder="💬..."
+                className="w-full bg-[#1e1e1e] text-xs p-2 rounded-lg outline-none border border-[#333] text-white resize-none"
               />
-
-              <div>
-                <label className="text-[10px] text-gray-400 block mb-1">Time Slot 1 (Required)</label>
-                <input 
-                  type="datetime-local" 
-                  required
-                  value={schedTime1}
-                  onChange={(e) => setSchedTime1(e.target.value)}
-                  className="w-full bg-[#1e1e1e] border border-[#333] text-white p-2 rounded text-xs outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] text-gray-400 block mb-1">Time Slot 2 (Optional Second Alarm)</label>
-                <input 
-                  type="datetime-local" 
-                  value={schedTime2}
-                  onChange={(e) => setSchedTime2(e.target.value)}
-                  className="w-full bg-[#1e1e1e] border border-[#333] text-white p-2 rounded text-xs outline-none"
-                />
-              </div>
-
-              <button 
+              <input
+                type="datetime-local"
+                required
+                value={schedTime1}
+                onChange={(e) => setSchedTime1(e.target.value)}
+                className="w-full bg-[#1e1e1e] border border-[#333] text-white p-2 rounded text-xs outline-none"
+              />
+              <input
+                type="datetime-local"
+                value={schedTime2}
+                onChange={(e) => setSchedTime2(e.target.value)}
+                className="w-full bg-[#1e1e1e] border border-[#333] text-white p-2 rounded text-xs outline-none"
+              />
+              <button
                 type="submit"
-                className="w-full bg-amber-600 hover:bg-amber-500 text-black font-bold text-xs py-2.5 rounded-lg cursor-pointer"
+                className="w-full bg-amber-600 hover:bg-amber-500 text-black font-bold text-sm py-2 rounded-lg cursor-pointer"
               >
-                Schedule Alert
+                ⏰
               </button>
             </form>
           )}
