@@ -5180,11 +5180,17 @@ export default function App() {
       if (socketRef.current) {
         const curDeleted = JSON.parse(localStorage.getItem('stealth_deleted_slot_ids') || '[]');
         const curDelTxs = JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
+        const curClientLedger = JSON.parse(localStorage.getItem('stealth_love_ledger') || '[]');
+        const curClientWishes = JSON.parse(localStorage.getItem('stealth_wish_requests') || '[]');
+        const curClientVouchers = JSON.parse(localStorage.getItem('stealth_unlocked_scratch_vouchers') || '[]');
         socketRef.current.emit('love_balance_action', {
           room: GLOBAL_ROOM,
           action: 'REQUEST_SYNC',
           deletedSlotIds: curDeleted,
           deletedTransactionIds: curDelTxs,
+          clientLoveLedger: Array.isArray(curClientLedger) ? curClientLedger : [],
+          clientWishRequests: Array.isArray(curClientWishes) ? curClientWishes : [],
+          clientVouchers: Array.isArray(curClientVouchers) ? curClientVouchers : [],
           senderRole: currentRole,
           timestamp: Date.now()
         });
@@ -6425,6 +6431,9 @@ export default function App() {
       if (typeof data.lastClearedAt === 'number' && data.lastClearedAt > 0) {
         try { localStorage.setItem('stealth_last_cleared_at', data.lastClearedAt.toString()); } catch(e) {}
       }
+      let hbLocalLedgerPreserved = false;
+      const hbIncomingLen = Array.isArray(data.loveLedger) ? data.loveLedger.length : 0;
+      const hbHasClear = (data.lastClearedAt || 0) > 0;
       if (Array.isArray(data.loveLedger)) {
         const activeDelTxs = Array.isArray(data.deletedTransactionIds) 
           ? data.deletedTransactionIds 
@@ -6432,13 +6441,14 @@ export default function App() {
         const cleanLedger = data.loveLedger.filter(e => e && !activeDelTxs.includes(e.id) && !isLegacyMockEntry(e));
         setLoveLedger(prev => {
           // Never wipe non-empty local ledger unless explicit server clear happened after our last data
-          if (cleanLedger.length === 0 && prev && prev.length > 0 && !(data.lastClearedAt > 0)) {
+          if (cleanLedger.length === 0 && prev && prev.length > 0 && !hbHasClear) {
+            hbLocalLedgerPreserved = true;
             return prev;
           }
           try { localStorage.setItem('stealth_love_ledger', JSON.stringify(cleanLedger)); } catch(e) {}
           return cleanLedger;
         });
-        if (cleanLedger.length === 0 && data.lastClearedAt > 0) {
+        if (cleanLedger.length === 0 && hbHasClear) {
           setLoveBalance(0);
           setAdminLoveBalance(0);
           try {
@@ -6447,13 +6457,15 @@ export default function App() {
           } catch(e) {}
         }
       }
-      if (typeof data.loveBalance === 'number') {
-        setLoveBalance(data.loveBalance);
-        try { localStorage.setItem('stealth_love_balance', data.loveBalance.toString()); } catch(e) {}
-      }
-      if (typeof data.adminLoveBalance === 'number') {
-        setAdminLoveBalance(data.adminLoveBalance);
-        try { localStorage.setItem('stealth_admin_love_balance', data.adminLoveBalance.toString()); } catch(e) {}
+      if (!(hbIncomingLen === 0 && !hbHasClear && hbLocalLedgerPreserved)) {
+        if (typeof data.loveBalance === 'number') {
+          setLoveBalance(data.loveBalance);
+          try { localStorage.setItem('stealth_love_balance', data.loveBalance.toString()); } catch(e) {}
+        }
+        if (typeof data.adminLoveBalance === 'number') {
+          setAdminLoveBalance(data.adminLoveBalance);
+          try { localStorage.setItem('stealth_admin_love_balance', data.adminLoveBalance.toString()); } catch(e) {}
+        }
       }
       if (Array.isArray(data.wishRequests) && (data.wishRequests.length > 0 || (data.lastClearedAt > 0))) {
         setWishRequests(data.wishRequests);
@@ -6886,24 +6898,32 @@ export default function App() {
         }
       } else if (data.action === 'SYNC_STATE_RESPONSE') {
         if (data.hydrated === false) return;
-        if (typeof data.loveBalance === 'number') {
-          setLoveBalance(data.loveBalance);
-          try { localStorage.setItem('stealth_love_balance', data.loveBalance.toString()); } catch(e) {}
-        }
-        if (typeof data.adminLoveBalance === 'number') {
-          setAdminLoveBalance(data.adminLoveBalance);
-          try { localStorage.setItem('stealth_admin_love_balance', data.adminLoveBalance.toString()); } catch(e) {}
-        }
+        const incomingLedgerLen = Array.isArray(data.loveLedger) ? data.loveLedger.length : 0;
+        const hasServerClear = (data.lastClearedAt || 0) > 0;
+        let localLedgerNonEmpty = false;
         if (Array.isArray(data.loveLedger)) {
           const activeDelTxs = Array.isArray(data.deletedTransactionIds) 
             ? data.deletedTransactionIds 
             : JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
           const cleanLedger = data.loveLedger.filter(e => e && !activeDelTxs.includes(e.id) && !isLegacyMockEntry(e));
           setLoveLedger(prev => {
-            if (cleanLedger.length === 0 && prev && prev.length > 0 && !(data.lastClearedAt > 0)) return prev;
+            if (cleanLedger.length === 0 && prev && prev.length > 0 && !hasServerClear) {
+              localLedgerNonEmpty = true;
+              return prev;
+            }
             try { localStorage.setItem('stealth_love_ledger', JSON.stringify(cleanLedger)); } catch(e) {}
             return cleanLedger;
           });
+        }
+        if (!(incomingLedgerLen === 0 && !hasServerClear && localLedgerNonEmpty)) {
+          if (typeof data.loveBalance === 'number') {
+            setLoveBalance(data.loveBalance);
+            try { localStorage.setItem('stealth_love_balance', data.loveBalance.toString()); } catch(e) {}
+          }
+          if (typeof data.adminLoveBalance === 'number') {
+            setAdminLoveBalance(data.adminLoveBalance);
+            try { localStorage.setItem('stealth_admin_love_balance', data.adminLoveBalance.toString()); } catch(e) {}
+          }
         }
         if (Array.isArray(data.wishRequests) && data.wishRequests.length > 0) {
           setWishRequests(data.wishRequests);
