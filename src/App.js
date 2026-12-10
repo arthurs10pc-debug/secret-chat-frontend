@@ -1282,6 +1282,7 @@ export default function App() {
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   const wpChatScrollRef = useRef(null);
+  const initialChatScrollDoneRef = useRef(false);
   const escPressCount = useRef(0);
   const escTimer = useRef(null);
   const swRegistrationRef = useRef(null);
@@ -5067,8 +5068,11 @@ export default function App() {
         .slice(-80);
       localStorage.setItem('stealth_messages_cache', JSON.stringify(cacheable));
     } catch (e) {}
-    if (unseenAnchorRef.current && !unseenScrolledRef.current) {
-      unseenScrolledRef.current = true;
+    if (!initialChatScrollDoneRef.current && stealthMessages.length > 0) {
+      initialChatScrollDoneRef.current = true;
+      if (unseenAnchorRef.current) {
+        unseenScrolledRef.current = true;
+      }
       requestAnimationFrame(() => {
         const wpDiv = document.getElementById('wp-unseen-divider');
         const stDiv = document.getElementById('stealth-unseen-divider');
@@ -5083,15 +5087,21 @@ export default function App() {
           streamContainerRef.current.scrollTop = streamContainerRef.current.scrollHeight;
         }
       });
-    } else {
-      if (streamContainerRef.current) {
-        streamContainerRef.current.scrollTop = streamContainerRef.current.scrollHeight;
-      }
-      if (wpChatScrollRef.current) {
-        wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
-      }
+    } else if (unseenAnchorRef.current && !unseenScrolledRef.current) {
+      unseenScrolledRef.current = true;
+      requestAnimationFrame(() => {
+        const wpDiv = document.getElementById('wp-unseen-divider');
+        const stDiv = document.getElementById('stealth-unseen-divider');
+        if (wpDiv && wpChatScrollRef.current) {
+          wpDiv.scrollIntoView({ block: 'center', behavior: 'auto' });
+        }
+        if (stDiv && streamContainerRef.current) {
+          stDiv.scrollIntoView({ block: 'center', behavior: 'auto' });
+        }
+      });
     }
-  }, [stealthMessages, isPeerTyping]);
+    // Never auto-scroll on incoming counterpart messages or typing status changes; keep scroll position completely free.
+  }, [stealthMessages]);
 
   useEffect(() => {
     if (viewMode === 'daily_projects' && socketRef.current && isConnected) {
@@ -9086,6 +9096,7 @@ export default function App() {
           <div 
             ref={wpChatScrollRef}
             onClick={() => { setShowWpMenu(false); setActiveReactionMsgId(null); }}
+            style={{ overflowAnchor: 'none' }}
             className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 bg-transparent relative z-10"
           >
             {/* DATE DIVIDER - IOS FROSTED CAPSULE */}
@@ -9480,11 +9491,6 @@ export default function App() {
                 value={input}
                 onChange={handleInputChange}
                 onPaste={handleChatPaste}
-                onFocus={() => {
-                  if (wpChatScrollRef.current) {
-                    wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
-                  }
-                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
@@ -10523,6 +10529,7 @@ export default function App() {
 
                       <div 
                         ref={streamContainerRef}
+                        style={{ overflowAnchor: 'none' }}
                         className="space-y-1 max-h-60 sm:max-h-64 overflow-y-auto pr-1 scrollbar-none flex flex-col"
                       >
                         {displayedStealthMessages.length === 0 ? (
