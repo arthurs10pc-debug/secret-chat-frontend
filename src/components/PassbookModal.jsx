@@ -79,6 +79,15 @@ export default function PassbookModal({
     }
   });
 
+  // Admin-only Wish Recovery state (restores missing wish without disturbing current balance)
+  const [showRestoreWishForm, setShowRestoreWishForm] = useState(false);
+  const [restorePresetIdx, setRestorePresetIdx] = useState('custom');
+  const [restoreWishTitle, setRestoreWishTitle] = useState('');
+  const [restoreWishIcon, setRestoreWishIcon] = useState('🎁');
+  const [restoreWishCost, setRestoreWishCost] = useState('10');
+  const [restoreWishStatus, setRestoreWishStatus] = useState('Pending');
+  const [restoreKeepBalance, setRestoreKeepBalance] = useState(true);
+
   // The actual logged-in user on this device (NOT affected by which passbook tab is currently open)
   const isDarshUser = (role === 'parent' || role === 'admin');
   const openerName = isDarshUser ? 'Darsh' : (activeDoraName || 'Dora');
@@ -403,6 +412,7 @@ export default function PassbookModal({
         room: 'global_stealth_chat_sync_channel_v1',
         action: 'SYNC_UNLOCKED_VOUCHERS',
         vouchers: remaining,
+        replaceAll: true,
         senderRole: role || 'admin',
         timestamp: Date.now()
       });
@@ -419,10 +429,34 @@ export default function PassbookModal({
         room: 'global_stealth_chat_sync_channel_v1',
         action: 'SYNC_UNLOCKED_VOUCHERS',
         vouchers: remaining,
+        replaceAll: true,
         senderRole: role || 'admin',
         timestamp: Date.now()
       });
     }
+  };
+
+  const handleRestoreAdminWish = (e) => {
+    if (e) e.preventDefault();
+    const cleanTitle = restoreWishTitle.trim();
+    if (!cleanTitle) return;
+    const costNum = Math.max(0, parseFloat(restoreWishCost) || 0);
+    if (socketRef && socketRef.current) {
+      socketRef.current.emit('love_balance_action', {
+        room: 'global_stealth_chat_sync_channel_v1',
+        action: 'RESTORE_REDEEMED_WISH',
+        target: 'admin',
+        wishTitle: cleanTitle,
+        wishIcon: restoreWishIcon || '🎁',
+        wishCost: costNum,
+        fulfillmentStatus: restoreWishStatus,
+        keepBalanceUnchanged: restoreKeepBalance,
+        senderRole: role || 'parent',
+        timestamp: Date.now()
+      });
+    }
+    setRestoreWishTitle('');
+    setShowRestoreWishForm(false);
   };
 
   const toggleSelectVoucher = (vKey) => {
@@ -1525,7 +1559,7 @@ export default function PassbookModal({
                 );
               })()}
 
-              <div className="bg-gradient-to-r from-amber-950/40 via-orange-950/40 to-amber-950/40 border border-amber-500/30 rounded-2xl p-4 sm:p-5 flex items-center justify-between">
+              <div className="bg-gradient-to-r from-amber-950/40 via-orange-950/40 to-amber-950/40 border border-amber-500/30 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-1">
                   <h3 className="text-sm sm:text-base font-black text-white flex items-center gap-2">
                     <span>Redeemed Wishes & Promises</span>
@@ -1535,11 +1569,118 @@ export default function PassbookModal({
                   </h3>
                   <p className="text-xs text-gray-300">Track and fulfill all romantic wishes redeemed with Love Balance.</p>
                 </div>
-                <div className="text-right">
-                  <div className="text-[11px] text-gray-400">Total Spent</div>
-                  <div className="text-lg sm:text-xl font-black text-amber-400 font-mono">₹ {redeemedWishesTotal.toFixed(2)}</div>
+                <div className="flex items-center gap-4">
+                  {isParentAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setShowRestoreWishForm(v => !v)}
+                      className="text-xs font-bold px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 transition-all cursor-pointer"
+                    >
+                      {showRestoreWishForm ? 'Close Restore' : '+ Restore Past Wish'}
+                    </button>
+                  )}
+                  <div className="text-right">
+                    <div className="text-[11px] text-gray-400">Total Spent</div>
+                    <div className="text-lg sm:text-xl font-black text-amber-400 font-mono">₹ {redeemedWishesTotal.toFixed(2)}</div>
+                  </div>
                 </div>
               </div>
+
+              {isParentAdmin && showRestoreWishForm && (
+                <form onSubmit={handleRestoreAdminWish} className="bg-[#181818] border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3 shadow-lg">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs sm:text-sm font-black text-amber-300">Restore Darsh's Missing Redeemed Wish</h4>
+                    <span className="text-[10px] text-gray-400 font-mono">Isolated to Admin Vault</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] text-gray-400 mb-1">Choose Preset or Custom</label>
+                      <select
+                        value={restorePresetIdx}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setRestorePresetIdx(val);
+                          if (val !== 'custom') {
+                            const list = [...(ROMANTIC_WISH_STORE || []), ...(SCRATCH_VOUCHERS_POOL || [])];
+                            const item = list[Number(val)];
+                            if (item) {
+                              setRestoreWishTitle(item.title || '');
+                              setRestoreWishIcon(item.icon || '🎁');
+                              const parsedCost = parseFloat(String(item.cost || item.points || '10').replace(/[^0-9.]/g, ''));
+                              setRestoreWishCost(isNaN(parsedCost) ? '10' : String(parsedCost));
+                            }
+                          }
+                        }}
+                        className="w-full bg-[#101010] border border-[#333] rounded-xl px-3 py-2 text-xs text-white"
+                      >
+                        <option value="custom">Custom Wish Name...</option>
+                        {[...(ROMANTIC_WISH_STORE || []), ...(SCRATCH_VOUCHERS_POOL || [])].map((w, i) => (
+                          <option key={`${w.id || w.code || i}`} value={String(i)}>
+                            {w.icon || '🎁'} {w.title} ({w.cost ? `₹${w.cost}` : (w.points || 'Special')})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-gray-400 mb-1">Wish Title</label>
+                      <input
+                        type="text"
+                        required
+                        value={restoreWishTitle}
+                        onChange={(e) => setRestoreWishTitle(e.target.value)}
+                        placeholder="e.g. Candlelight Dinner / Video Call Date"
+                        className="w-full bg-[#101010] border border-[#333] rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-gray-400 mb-1">Original Cost (₹)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={restoreWishCost}
+                        onChange={(e) => setRestoreWishCost(e.target.value)}
+                        className="w-full bg-[#101010] border border-[#333] rounded-xl px-3 py-2 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-gray-400 mb-1">Fulfillment Status</label>
+                      <select
+                        value={restoreWishStatus}
+                        onChange={(e) => setRestoreWishStatus(e.target.value)}
+                        className="w-full bg-[#101010] border border-[#333] rounded-xl px-3 py-2 text-xs text-white"
+                      >
+                        <option value="Pending">Pending Fulfillment</option>
+                        <option value="Fulfilled">Already Fulfilled</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-emerald-300 cursor-pointer select-none pt-1">
+                    <input
+                      type="checkbox"
+                      checked={restoreKeepBalance}
+                      onChange={(e) => setRestoreKeepBalance(e.target.checked)}
+                      className="rounded border-emerald-500"
+                    />
+                    <span>Keep my current balance unchanged (stays exact ₹ {Number(adminNetBalance || 0).toFixed(2)})</span>
+                  </label>
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowRestoreWishForm(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs text-gray-300 bg-[#252525] hover:bg-[#303030] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-gradient-to-r from-amber-600 to-orange-600 hover:opacity-90 cursor-pointer"
+                    >
+                      Restore Wish Now
+                    </button>
+                  </div>
+                </form>
+              )}
 
               {redeemedWishesList.length === 0 ? (
                 <div className="bg-[#181818] border border-[#282828] rounded-2xl p-8 text-center space-y-3">
@@ -1550,14 +1691,25 @@ export default function PassbookModal({
                   <p className="text-xs text-gray-400 max-w-md mx-auto leading-relaxed">
                     You haven't claimed any romantic wishes yet. Save up your Love Balance and treat yourself in the Wish Store!
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setLoveModalTab('redeem')}
-                    className="bg-gradient-to-r from-pink-600 to-rose-600 text-white text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer shadow active:scale-95 transition-all inline-flex items-center gap-2"
-                  >
-                    <Gift size={15} />
-                    <span>Go to Wish Store</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setLoveModalTab('redeem')}
+                      className="bg-gradient-to-r from-pink-600 to-rose-600 text-white text-xs font-bold px-5 py-2.5 rounded-xl cursor-pointer shadow active:scale-95 transition-all inline-flex items-center gap-2"
+                    >
+                      <Gift size={15} />
+                      <span>Go to Wish Store</span>
+                    </button>
+                    {isParentAdmin && !showRestoreWishForm && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRestoreWishForm(true)}
+                        className="bg-[#252525] hover:bg-[#303030] text-amber-300 border border-amber-500/40 text-xs font-bold px-4 py-2.5 rounded-xl cursor-pointer transition-all"
+                      >
+                        + Restore Missing Wish
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

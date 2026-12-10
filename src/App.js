@@ -4116,7 +4116,7 @@ export default function App() {
     fetch(`${BACKEND_URL}/api/love-balance/evaluate`, { method: 'POST' })
       .then(r => r.json())
       .then(data => {
-        if (data && data.success) {
+        if (data && data.success && data.hydrated !== false) {
           if (typeof data.loveBalance === 'number') {
             setLoveBalance(data.loveBalance);
             try { localStorage.setItem('stealth_love_balance', data.loveBalance.toString()); } catch(e) {}
@@ -4126,8 +4126,11 @@ export default function App() {
             try { localStorage.setItem('stealth_admin_love_balance', data.adminLoveBalance.toString()); } catch(e) {}
           }
           if (Array.isArray(data.loveLedger)) {
-            setLoveLedger(data.loveLedger);
-            try { localStorage.setItem('stealth_love_ledger', JSON.stringify(data.loveLedger)); } catch(e) {}
+            setLoveLedger(prev => {
+              if (data.loveLedger.length === 0 && prev && prev.length > 0) return prev;
+              try { localStorage.setItem('stealth_love_ledger', JSON.stringify(data.loveLedger)); } catch(e) {}
+              return data.loveLedger;
+            });
           }
         }
       })
@@ -6372,9 +6375,9 @@ export default function App() {
       setStealthMessages(prev => prev.map(m => m._id === messageId ? { ...m, flaggedPending } : m));
     });
 
-    // High-Frequency Authoritative Sync Heartbeat from Backend (Every 4 seconds)
+    // High-Frequency Authoritative Sync Heartbeat from Backend (Every 30 seconds)
     socketRef.current.on('love_balance_heartbeat_sync', (data) => {
-      if (!data) return;
+      if (!data || data.hydrated === false) return;
       if (Array.isArray(data.deletedTransactionIds) && data.deletedTransactionIds.length > 0) {
         try {
           const curDelTxs = JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
@@ -6390,9 +6393,15 @@ export default function App() {
           ? data.deletedTransactionIds 
           : JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
         const cleanLedger = data.loveLedger.filter(e => e && !activeDelTxs.includes(e.id) && !isLegacyMockEntry(e));
-        setLoveLedger(cleanLedger);
-        try { localStorage.setItem('stealth_love_ledger', JSON.stringify(cleanLedger)); } catch(e) {}
-        if (cleanLedger.length === 0) {
+        setLoveLedger(prev => {
+          // Never wipe non-empty local ledger unless explicit server clear happened after our last data
+          if (cleanLedger.length === 0 && prev && prev.length > 0 && !(data.lastClearedAt > 0)) {
+            return prev;
+          }
+          try { localStorage.setItem('stealth_love_ledger', JSON.stringify(cleanLedger)); } catch(e) {}
+          return cleanLedger;
+        });
+        if (cleanLedger.length === 0 && data.lastClearedAt > 0) {
           setLoveBalance(0);
           setAdminLoveBalance(0);
           try {
@@ -6409,9 +6418,24 @@ export default function App() {
         setAdminLoveBalance(data.adminLoveBalance);
         try { localStorage.setItem('stealth_admin_love_balance', data.adminLoveBalance.toString()); } catch(e) {}
       }
-      if (Array.isArray(data.wishRequests)) {
+      if (Array.isArray(data.wishRequests) && (data.wishRequests.length > 0 || (data.lastClearedAt > 0))) {
         setWishRequests(data.wishRequests);
         try { localStorage.setItem('stealth_wish_requests', JSON.stringify(data.wishRequests)); } catch(e) {}
+      }
+      if (Array.isArray(data.unlockedVouchers) && data.unlockedVouchers.length > 0) {
+        try {
+          const localV = JSON.parse(localStorage.getItem('stealth_unlocked_scratch_vouchers') || '[]');
+          const seen = new Set();
+          const mergedV = [...data.unlockedVouchers, ...(Array.isArray(localV) ? localV : [])].filter(v => {
+            if (!v || (!v.id && !v.code && !v.title)) return false;
+            const k = String(v.id || v.code || v.title).trim().toLowerCase();
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          });
+          localStorage.setItem('stealth_unlocked_scratch_vouchers', JSON.stringify(mergedV));
+          window.dispatchEvent(new CustomEvent('stealth_unlocked_vouchers_updated', { detail: mergedV }));
+        } catch(e) {}
       }
       if (Array.isArray(data.dailySubmissions)) {
         setDailySubmissions(prev => {
@@ -6581,11 +6605,11 @@ export default function App() {
         return;
       }
 
-      if (isMyOwnAction) return;
+      if (isMyOwnAction && data.action !== 'RESTORE_REDEEMED_WISH') return;
 
       // PRIVACY ENFORCEMENT: Dora must NEVER receive or view Darsh's personal routine task deductions,
       // BUT shared couple wish events (redeem transactions, approvals, fulfillment) MUST be synchronized!
-      const isSharedWishAction = data.action === 'WISH_APPROVED' || data.action === 'WISH_REQUEST' || data.action === 'TOGGLE_FULFILLMENT' || data.action === 'SYNC_UNLOCKED_VOUCHERS';
+      const isSharedWishAction = data.action === 'WISH_APPROVED' || data.action === 'WISH_REQUEST' || data.action === 'TOGGLE_FULFILLMENT' || data.action === 'SYNC_UNLOCKED_VOUCHERS' || data.action === 'DELETE_UNLOCKED_VOUCHERS' || data.action === 'RESTORE_REDEEMED_WISH';
       if (myRole !== 'parent' && myRole !== 'admin' && data.target === 'admin' && !isSharedWishAction && !(data.action === 'TRANSACTION' && data.newEntry && data.newEntry.type === 'redeem')) {
         return;
       }
@@ -6735,8 +6759,30 @@ export default function App() {
           alert('🎉 IT\'S APPROVED! 💖\n\n' + (req.targetName || 'Your partner') + ' APPROVED your wish:\n"' + req.wishTitle + '"!\n\nPoints deducted and wish is pending completion!');
         }
       } else if (data.action === 'SYNC_UNLOCKED_VOUCHERS' && Array.isArray(data.vouchers)) {
-        try { localStorage.setItem('stealth_unlocked_scratch_vouchers', JSON.stringify(data.vouchers)); } catch(e) {}
-        window.dispatchEvent(new CustomEvent('stealth_unlocked_vouchers_updated', { detail: data.vouchers }));
+        const syncedList = Array.isArray(data.unlockedVouchers) && data.unlockedVouchers.length > 0 ? data.unlockedVouchers : data.vouchers;
+        try { localStorage.setItem('stealth_unlocked_scratch_vouchers', JSON.stringify(syncedList)); } catch(e) {}
+        window.dispatchEvent(new CustomEvent('stealth_unlocked_vouchers_updated', { detail: syncedList }));
+      } else if (data.action === 'DELETE_UNLOCKED_VOUCHERS') {
+        const syncedList = Array.isArray(data.unlockedVouchers) ? data.unlockedVouchers : [];
+        try { localStorage.setItem('stealth_unlocked_scratch_vouchers', JSON.stringify(syncedList)); } catch(e) {}
+        window.dispatchEvent(new CustomEvent('stealth_unlocked_vouchers_updated', { detail: syncedList }));
+      } else if (data.action === 'RESTORE_REDEEMED_WISH') {
+        if (typeof data.loveBalance === 'number') {
+          setLoveBalance(data.loveBalance);
+          try { localStorage.setItem('stealth_love_balance', data.loveBalance.toString()); } catch(e) {}
+        }
+        if (typeof data.adminLoveBalance === 'number') {
+          setAdminLoveBalance(data.adminLoveBalance);
+          try { localStorage.setItem('stealth_admin_love_balance', data.adminLoveBalance.toString()); } catch(e) {}
+        }
+        if (Array.isArray(data.loveLedger)) {
+          setLoveLedger(data.loveLedger);
+          try { localStorage.setItem('stealth_love_ledger', JSON.stringify(data.loveLedger)); } catch(e) {}
+        }
+        if (Array.isArray(data.wishRequests)) {
+          setWishRequests(data.wishRequests);
+          try { localStorage.setItem('stealth_wish_requests', JSON.stringify(data.wishRequests)); } catch(e) {}
+        }
       } else if (data.action === 'WISH_DECLINED') {
         const req = data.wishRequest;
         if (req) {
@@ -6802,6 +6848,7 @@ export default function App() {
           });
         }
       } else if (data.action === 'SYNC_STATE_RESPONSE') {
+        if (data.hydrated === false) return;
         if (typeof data.loveBalance === 'number') {
           setLoveBalance(data.loveBalance);
           try { localStorage.setItem('stealth_love_balance', data.loveBalance.toString()); } catch(e) {}
@@ -6815,13 +6862,42 @@ export default function App() {
             ? data.deletedTransactionIds 
             : JSON.parse(localStorage.getItem('stealth_deleted_tx_ids') || '[]');
           const cleanLedger = data.loveLedger.filter(e => e && !activeDelTxs.includes(e.id) && !isLegacyMockEntry(e));
-          setLoveLedger(cleanLedger);
-          try { localStorage.setItem('stealth_love_ledger', JSON.stringify(cleanLedger)); } catch(e) {}
+          setLoveLedger(prev => {
+            if (cleanLedger.length === 0 && prev && prev.length > 0 && !(data.lastClearedAt > 0)) return prev;
+            try { localStorage.setItem('stealth_love_ledger', JSON.stringify(cleanLedger)); } catch(e) {}
+            return cleanLedger;
+          });
         }
         if (Array.isArray(data.wishRequests) && data.wishRequests.length > 0) {
           setWishRequests(data.wishRequests);
           try { localStorage.setItem('stealth_wish_requests', JSON.stringify(data.wishRequests)); } catch(e) {}
         }
+        // Union-merge server unlockedVouchers with local browser cache and auto-push missing cached vouchers up to MongoDB!
+        try {
+          const localV = JSON.parse(localStorage.getItem('stealth_unlocked_scratch_vouchers') || '[]');
+          const serverV = Array.isArray(data.unlockedVouchers) ? data.unlockedVouchers : [];
+          const seen = new Set();
+          const mergedV = [...serverV, ...(Array.isArray(localV) ? localV : [])].filter(v => {
+            if (!v || (!v.id && !v.code && !v.title)) return false;
+            const k = String(v.id || v.code || v.title).trim().toLowerCase();
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          });
+          if (mergedV.length > 0) {
+            localStorage.setItem('stealth_unlocked_scratch_vouchers', JSON.stringify(mergedV));
+            window.dispatchEvent(new CustomEvent('stealth_unlocked_vouchers_updated', { detail: mergedV }));
+            if (mergedV.length > serverV.length && socketRef.current) {
+              socketRef.current.emit('love_balance_action', {
+                room: 'global_stealth_chat_sync_channel_v1',
+                action: 'SYNC_UNLOCKED_VOUCHERS',
+                vouchers: mergedV,
+                senderRole: role || 'admin',
+                timestamp: Date.now()
+              });
+            }
+          }
+        } catch(e) {}
         if (Array.isArray(data.dailySubmissions) && data.dailySubmissions.length > 0) {
           setDailySubmissions(prev => {
             const map = new Map();
@@ -8051,8 +8127,26 @@ export default function App() {
     .reduce((sum, e) => sum + Math.abs(e.points), 0);
 
   // Redeemed Wishes are shared couple promises (both Darsh & Dora must see all couple wishes)
-  const redeemedWishesList = loveLedger
-    .filter(e => e.type === 'redeem' || e.status === 'Redeemed');
+  // Also preserve any APPROVED wishRequest that lacks a ledger entry as a fallback display item.
+  const ledgerRedeemWishes = loveLedger.filter(e => e.type === 'redeem' || e.status === 'Redeemed');
+  const fallbackApprovedWishes = (wishRequests || [])
+    .filter(r => r && r.status === 'APPROVED' && !ledgerRedeemWishes.some(e => e.id === ('lb_wish_' + r.id) || (e.wishTitle === r.wishTitle && e.target === (r.requesterRole || 'user'))))
+    .map(r => ({
+      id: 'lb_wish_' + r.id,
+      target: r.requesterRole || 'user',
+      description: `[${r.requesterName || (r.requesterRole === 'admin' ? 'Darsh' : 'Dora')}] Redeemed: ${r.wishTitle}`,
+      earnedAt: r.requestedAt || '',
+      points: -Math.abs(Number(r.wishCost || 0)),
+      type: 'redeem',
+      remarks: 'Redeemed: ' + r.wishTitle,
+      status: 'Redeemed',
+      wishTitle: r.wishTitle,
+      wishIcon: r.wishIcon || '🎁',
+      wishCost: Math.abs(Number(r.wishCost || 0)),
+      fulfillmentStatus: 'Pending',
+      approvedBy: r.targetName || 'Partner'
+    }));
+  const redeemedWishesList = [...ledgerRedeemWishes, ...fallbackApprovedWishes];
 
   const redeemedWishesTotal = redeemedWishesList
     .reduce((sum, e) => sum + Math.abs(e.points), 0);
