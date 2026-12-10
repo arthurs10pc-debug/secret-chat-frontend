@@ -1097,6 +1097,27 @@ export default function App() {
   const [replyTarget, setReplyTarget] = useState(null);
   const [activeReactionMsgId, setActiveReactionMsgId] = useState(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState(null);
+  const [unseenAnchorMsgId, setUnseenAnchorMsgId] = useState(null);
+  const unseenAnchorRef = useRef(null);
+  const unseenScrolledRef = useRef(false);
+  const lastChatSyncAtRef = useRef(0);
+  const wasChatVisibleRef = useRef(false);
+
+  const isCounterpartChatMsg = useCallback((m, targetRole) => {
+    if (!m) return false;
+    if (typeof m.text === 'string' && m.text.startsWith('__')) return false;
+    const cur = targetRole || roleRef.current || localStorage.getItem('stealth_role') || 'user';
+    const isMeAdmin = (cur === 'parent' || cur === 'admin' || cur === 'H');
+    const isMsgAdmin = (m.senderRole === 'parent' || m.senderRole === 'admin' || m.senderRole === 'H');
+    return isMeAdmin !== isMsgAdmin;
+  }, []);
+
+  useEffect(() => {
+    unseenAnchorRef.current = unseenAnchorMsgId;
+    if (!unseenAnchorMsgId) {
+      unseenScrolledRef.current = false;
+    }
+  }, [unseenAnchorMsgId]);
 
   const [isPeerTyping, setIsPeerTyping] = useState(false);
   const typingTimerRef = useRef(null);
@@ -2228,6 +2249,8 @@ export default function App() {
 
   // --- ULTRA-RELIABLE DUAL-PATH MESSAGE DISPATCHER (SOCKET ACK + AUTOMATIC REST FALLBACK) ---
   const dispatchStealthMessage = useCallback((msgPayload) => {
+    setUnseenAnchorMsgId(null);
+    unseenAnchorRef.current = null;
     const activeRole = roleRef.current || localStorage.getItem('stealth_role') || 'user';
     const payload = {
       room: GLOBAL_ROOM,
@@ -2291,6 +2314,64 @@ export default function App() {
       }
     }
   }, []);
+
+  // Sync missed chat messages between Mobile & Laptop on focus, tab resume, online, or view switch (strictly chat-only)
+  const syncChatHistoryFromServer = useCallback((force = false) => {
+    const now = Date.now();
+    if (!force && now - lastChatSyncAtRef.current < 1500) return;
+    lastChatSyncAtRef.current = now;
+    const currentRole = roleRef.current || localStorage.getItem('stealth_role') || 'user';
+
+    if (socketRef.current && socketRef.current.connected) {
+      socketRef.current.emit('request_chat_sync', { room: GLOBAL_ROOM, role: currentRole });
+    }
+
+    fetch(`${BACKEND_URL}/api/chat-history?room=${GLOBAL_ROOM}&limit=150`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(history => {
+        if (!Array.isArray(history) || history.length === 0) return;
+        const parsed = history.map(m => ({
+          ...m,
+          text: decryptText(m.encryptedText) || m.text || '',
+          timeFormatted: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          isSeen: Boolean(m.isSeen),
+          isMedia: Boolean(m.isMedia),
+          mediaType: m.mediaType || (m.isMedia ? 'photo' : 'text'),
+          mediaOpened: Boolean(m.mediaOpened),
+          reaction: m.reaction || null,
+          isPinned: Boolean(m.isPinned),
+          isStarred: Boolean(m.isStarred)
+        }));
+
+        const firstUnread = parsed.find(m => isCounterpartChatMsg(m, currentRole) && !m.isSeen);
+        if (firstUnread && firstUnread._id && !unseenAnchorRef.current) {
+          setUnseenAnchorMsgId(firstUnread._id);
+          unseenAnchorRef.current = firstUnread._id;
+        }
+
+        setStealthMessages(prev => {
+          const map = new Map();
+          parsed.forEach(m => {
+            const key = m._id || m.clientMsgId;
+            if (key) map.set(String(key), m);
+          });
+          (prev || []).forEach(m => {
+            if (!m) return;
+            const already = parsed.some(s =>
+              (s._id && m._id && s._id === m._id) ||
+              (s.clientMsgId && m.clientMsgId && s.clientMsgId === m.clientMsgId)
+            );
+            if (!already && m.tempId) {
+              map.set(String(m._id || m.tempId), m);
+            }
+          });
+          return Array.from(map.values()).sort(
+            (a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime()
+          );
+        });
+      })
+      .catch(() => {});
+  }, [isCounterpartChatMsg]);
 
   const closeSidebarOnMobile = () => {
     if (window.innerWidth < 768) {
@@ -3303,10 +3384,39 @@ export default function App() {
   useEffect(() => {
     isWhatsAppViewRef.current = isWhatsAppView;
     viewModeRef.current = viewMode;
-    if (isWhatsAppView || viewMode === 'stealth') {
+    const isChatOpen = isWhatsAppView || viewMode === 'stealth';
+    if (isChatOpen) {
+      if (!wasChatVisibleRef.current) {
+        const firstUnread = (stealthMessagesRef.current || []).find(
+          m => isCounterpartChatMsg(m) && !m.isSeen
+        );
+        if (firstUnread && firstUnread._id && !unseenAnchorRef.current) {
+          setUnseenAnchorMsgId(firstUnread._id);
+          unseenAnchorRef.current = firstUnread._id;
+        }
+        syncChatHistoryFromServer(true);
+      }
+      wasChatVisibleRef.current = true;
       markMessagesAsSeen();
+    } else {
+      if (wasChatVisibleRef.current) {
+        setUnseenAnchorMsgId(null);
+        unseenAnchorRef.current = null;
+      }
+      wasChatVisibleRef.current = false;
     }
-  }, [isWhatsAppView, viewMode, markMessagesAsSeen]);
+  }, [isWhatsAppView, viewMode, markMessagesAsSeen, isCounterpartChatMsg, syncChatHistoryFromServer]);
+
+  // Keep Mobile & Laptop chat in sync every 12s while viewing chat
+  useEffect(() => {
+    if (!isWhatsAppView && viewMode !== 'stealth') return;
+    const syncInterval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncChatHistoryFromServer(false);
+      }
+    }, 12000);
+    return () => clearInterval(syncInterval);
+  }, [isWhatsAppView, viewMode, syncChatHistoryFromServer]);
 
   useEffect(() => {
     roleRef.current = role;
@@ -4954,11 +5064,29 @@ export default function App() {
         .slice(-80);
       localStorage.setItem('stealth_messages_cache', JSON.stringify(cacheable));
     } catch (e) {}
-    if (streamContainerRef.current) {
-      streamContainerRef.current.scrollTop = streamContainerRef.current.scrollHeight;
-    }
-    if (wpChatScrollRef.current) {
-      wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
+    if (unseenAnchorRef.current && !unseenScrolledRef.current) {
+      unseenScrolledRef.current = true;
+      requestAnimationFrame(() => {
+        const wpDiv = document.getElementById('wp-unseen-divider');
+        const stDiv = document.getElementById('stealth-unseen-divider');
+        if (wpDiv && wpChatScrollRef.current) {
+          wpDiv.scrollIntoView({ block: 'center', behavior: 'auto' });
+        } else if (wpChatScrollRef.current) {
+          wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
+        }
+        if (stDiv && streamContainerRef.current) {
+          stDiv.scrollIntoView({ block: 'center', behavior: 'auto' });
+        } else if (streamContainerRef.current) {
+          streamContainerRef.current.scrollTop = streamContainerRef.current.scrollHeight;
+        }
+      });
+    } else {
+      if (streamContainerRef.current) {
+        streamContainerRef.current.scrollTop = streamContainerRef.current.scrollHeight;
+      }
+      if (wpChatScrollRef.current) {
+        wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
+      }
     }
   }, [stealthMessages, isPeerTyping]);
 
@@ -4996,10 +5124,22 @@ export default function App() {
         if (socketRef.current && !socketRef.current.connected) {
           socketRef.current.connect();
         }
+        syncChatHistoryFromServer(false);
+        if (viewModeRef.current === 'stealth' || isWhatsAppViewRef.current) {
+          const firstUnread = (stealthMessagesRef.current || []).find(
+            m => isCounterpartChatMsg(m) && !m.isSeen
+          );
+          if (firstUnread && firstUnread._id && !unseenAnchorRef.current) {
+            setUnseenAnchorMsgId(firstUnread._id);
+            unseenAnchorRef.current = firstUnread._id;
+          }
+          markMessagesAsSeen();
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityRecovery);
     window.addEventListener('focus', handleVisibilityRecovery);
+    window.addEventListener('online', handleVisibilityRecovery);
 
     socketRef.current.on('connect', () => {
       setIsConnected(true);
@@ -5289,7 +5429,7 @@ export default function App() {
     socketRef.current.on('load_history', (history) => {
       const parsed = (history || []).map(m => ({
         ...m,
-        text: decryptText(m.encryptedText),
+        text: decryptText(m.encryptedText) || m.text || '',
         timeFormatted: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         isSeen: m.isSeen || false,
         isMedia: m.isMedia || false,
@@ -5299,6 +5439,14 @@ export default function App() {
         isPinned: Boolean(m.isPinned),
         isStarred: Boolean(m.isStarred)
       }));
+
+      // Latch first unread counterpart message BEFORE markMessagesAsSeen flips isSeen = true
+      const firstUnread = parsed.find(m => isCounterpartChatMsg(m) && !m.isSeen);
+      if (firstUnread && firstUnread._id && !unseenAnchorRef.current) {
+        setUnseenAnchorMsgId(firstUnread._id);
+        unseenAnchorRef.current = firstUnread._id;
+      }
+
       setStealthMessages(prev => {
         if (parsed.length === 0 && Array.isArray(prev) && prev.length > 0) {
           return prev;
@@ -5306,7 +5454,15 @@ export default function App() {
         const pendingLocal = (prev || []).filter(m =>
           m && m.tempId && !parsed.some(s => s._id === m._id || (s.clientMsgId && s.clientMsgId === m.clientMsgId))
         );
-        return [...parsed, ...pendingLocal];
+        const map = new Map();
+        [...parsed, ...pendingLocal].forEach(item => {
+          if (!item) return;
+          const k = item._id || item.clientMsgId || item.tempId;
+          if (k) map.set(String(k), item);
+        });
+        return Array.from(map.values()).sort(
+          (a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime()
+        );
       });
       markMessagesAsSeen();
     });
@@ -6168,6 +6324,10 @@ export default function App() {
       });
 
       if (isFromCounterpart) {
+        if (!shouldAutoSeen && formatted._id && !unseenAnchorRef.current && !(typeof text === 'string' && text.startsWith('__'))) {
+          setUnseenAnchorMsgId(formatted._id);
+          unseenAnchorRef.current = formatted._id;
+        }
         playReceiveSound();
         if (shouldAutoSeen && socketRef.current) {
           socketRef.current.emit('mark_seen', { room: GLOBAL_ROOM, viewerRole: myCurrentRole });
@@ -6900,9 +7060,12 @@ export default function App() {
     });
 
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityRecovery);
+      window.removeEventListener('focus', handleVisibilityRecovery);
+      window.removeEventListener('online', handleVisibilityRecovery);
       if (socketRef.current) socketRef.current.disconnect();
     };
-  }, [playReceiveSound, playBubblePopSound, markMessagesAsSeen, triggerMobileNotification, handleLoveBalanceTransaction]);
+  }, [playReceiveSound, playBubblePopSound, markMessagesAsSeen, triggerMobileNotification, handleLoveBalanceTransaction, syncChatHistoryFromServer, isCounterpartChatMsg]);
 
   const handleAdminSendRequest = () => {
     if (socketRef.current) {
@@ -7823,8 +7986,8 @@ export default function App() {
   }, [stealthMessages]);
 
   const firstUnreadIndex = useMemo(() => {
-    return filteredWpMessages.findIndex(m => m.senderRole !== role && !m.isSeen);
-  }, [filteredWpMessages, role]);
+    return filteredWpMessages.findIndex(m => isCounterpartChatMsg(m, role) && !m.isSeen);
+  }, [filteredWpMessages, role, isCounterpartChatMsg]);
   const pendingMessages = stealthMessages.filter(m => m.flaggedPending);
   const hasUnreadSecret = useMemo(() => {
     // If user is currently looking at the chat, there are no unseen messages!
@@ -8866,14 +9029,19 @@ export default function App() {
 
                 return (
                   <React.Fragment key={m._id || idx}>
-                    {/* UNREAD MESSAGES DIVIDER */}
-                    {idx === firstUnreadIndex && (
-                      <div className="flex items-center justify-center my-3 select-none">
-                        <div className="flex-1 border-t border-emerald-500/30"></div>
-                        <span className="px-3 py-1 bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 text-[10px] font-black rounded-full shadow tracking-wider uppercase">
-                          Unread Messages
+                    {/* UNREAD MESSAGES THIN SINGLE LINE */}
+                    {(idx === firstUnreadIndex || (m._id && m._id === unseenAnchorMsgId)) && (
+                      <div
+                        id="wp-unseen-divider"
+                        onClick={() => setUnseenAnchorMsgId(null)}
+                        title="Unread messages start here (click to dismiss)"
+                        className="flex items-center gap-2 my-2 px-1 select-none cursor-pointer"
+                      >
+                        <div className="flex-1 h-px bg-emerald-400/50" />
+                        <span className="text-[10px] font-semibold text-emerald-300/90 lowercase tracking-wider">
+                          unseen
                         </span>
-                        <div className="flex-1 border-t border-emerald-500/30"></div>
+                        <div className="flex-1 h-px bg-emerald-400/50" />
                       </div>
                     )}
 
@@ -10290,8 +10458,20 @@ export default function App() {
                             const hasReplyTag = Boolean(replySnippet);
 
                             return (
+                              <React.Fragment key={m._id || idx}>
+                                {m._id && m._id === unseenAnchorMsgId && (
+                                  <div
+                                    id="stealth-unseen-divider"
+                                    onClick={() => setUnseenAnchorMsgId(null)}
+                                    title="Unread messages start here (click to dismiss)"
+                                    className="flex items-center gap-2 my-1 px-2 select-none font-mono text-[10px] text-[#38bdf8]/80 cursor-pointer"
+                                  >
+                                    <div className="flex-1 h-px bg-[#38bdf8]/40" />
+                                    <span className="lowercase tracking-widest">unseen</span>
+                                    <div className="flex-1 h-px bg-[#38bdf8]/40" />
+                                  </div>
+                                )}
                               <div 
-                                key={idx} 
                                 id={`stealth-msg-${m._id}`}
                                 onDoubleClick={() => handleStartReply(m)}
                                 title="Double click to reply"
@@ -10476,6 +10656,7 @@ export default function App() {
                                   )}
                                 </div>
                               </div>
+                              </React.Fragment>
                             );
                           })
                         )}
