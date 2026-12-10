@@ -6,7 +6,7 @@ import confetti from 'canvas-confetti';
 import ErrorBoundary from './ErrorBoundary';
 import { 
   SquarePen, Image as ImageIcon, BookOpen, Clock, ToyBrick, FolderGit2, MoreHorizontal,
-  Search, PanelLeft, ArrowUp, Plus, RefreshCw, Sparkles, Share,
+  Search, PanelLeft, ArrowUp, ArrowDown, Plus, RefreshCw, Sparkles, Share,
   Bot, X, Download, AlertCircle, ShieldCheck, Smile,
   Copy, ThumbsUp, ThumbsDown, RotateCw, Check, Edit3, Maximize2, Mic, AudioLines, ChevronDown, ChevronUp,
   Code, Play, Pause, Eye, EyeOff, FileDown, Radio, Link2, Unlink, Music, Volume2, Loader2, VolumeX, SkipForward,
@@ -1283,6 +1283,36 @@ export default function App() {
   const fileInputRef = useRef(null);
   const wpChatScrollRef = useRef(null);
   const initialChatScrollDoneRef = useRef(false);
+  const [showWpScrollDown, setShowWpScrollDown] = useState(false);
+  const [showStreamScrollDown, setShowStreamScrollDown] = useState(false);
+
+  const handleWpScroll = useCallback(() => {
+    const el = wpChatScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowWpScrollDown(distFromBottom > 28);
+  }, []);
+
+  const handleStreamScroll = useCallback(() => {
+    const el = streamContainerRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowStreamScrollDown(distFromBottom > 20);
+  }, []);
+
+  const scrollWpToBottom = useCallback(() => {
+    const el = wpChatScrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    setShowWpScrollDown(false);
+  }, []);
+
+  const scrollStreamToBottom = useCallback(() => {
+    const el = streamContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    setShowStreamScrollDown(false);
+  }, []);
   const escPressCount = useRef(0);
   const escTimer = useRef(null);
   const swRegistrationRef = useRef(null);
@@ -2708,8 +2738,9 @@ export default function App() {
         wpInputRef.current.focus();
       }
       setTimeout(() => {
-        if (wpChatScrollRef.current) {
-          wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
+        const el = wpChatScrollRef.current;
+        if (el && (el.scrollHeight - el.scrollTop - el.clientHeight) < 60) {
+          el.scrollTop = el.scrollHeight;
         }
       }, 50);
       return;
@@ -3022,7 +3053,7 @@ export default function App() {
         mediaType: 'photo',
         clientMsgId: tempId
       });
-      if (wpChatScrollRef.current) {
+      if (wpChatScrollRef.current && (wpChatScrollRef.current.scrollHeight - wpChatScrollRef.current.scrollTop - wpChatScrollRef.current.clientHeight) < 60) {
         wpChatScrollRef.current.scrollTop = wpChatScrollRef.current.scrollHeight;
       }
     };
@@ -5087,20 +5118,9 @@ export default function App() {
           streamContainerRef.current.scrollTop = streamContainerRef.current.scrollHeight;
         }
       });
-    } else if (unseenAnchorRef.current && !unseenScrolledRef.current) {
-      unseenScrolledRef.current = true;
-      requestAnimationFrame(() => {
-        const wpDiv = document.getElementById('wp-unseen-divider');
-        const stDiv = document.getElementById('stealth-unseen-divider');
-        if (wpDiv && wpChatScrollRef.current) {
-          wpDiv.scrollIntoView({ block: 'center', behavior: 'auto' });
-        }
-        if (stDiv && streamContainerRef.current) {
-          stDiv.scrollIntoView({ block: 'center', behavior: 'auto' });
-        }
-      });
     }
-    // Never auto-scroll on incoming counterpart messages or typing status changes; keep scroll position completely free.
+    // Strictly never auto-scroll on incoming messages, typing indicators, unseen changes, or focus.
+    // Only user manual scroll or clicking the bottom-right Down Arrow button scrolls.
   }, [stealthMessages]);
 
   useEffect(() => {
@@ -6383,6 +6403,13 @@ export default function App() {
 
     socketRef.current.on('update_msg_status', ({ messageId, flaggedPending }) => {
       setStealthMessages(prev => prev.map(m => m._id === messageId ? { ...m, flaggedPending } : m));
+    });
+
+    socketRef.current.on('chat_cleared', () => {
+      setStealthMessages([]);
+      setUnseenAnchorMsgId(null);
+      unseenAnchorRef.current = null;
+      try { localStorage.removeItem('stealth_messages_cache'); } catch (e) {}
     });
 
     // High-Frequency Authoritative Sync Heartbeat from Backend (Every 30 seconds)
@@ -8916,9 +8943,21 @@ export default function App() {
                     )}
                     <button 
                       type="button"
-                      onClick={() => { 
-                        setStealthMessages([]); 
-                        setShowWpMenu(false); 
+                      onClick={() => {
+                        setShowWpMenu(false);
+                        if (!window.confirm('Clear all chat messages from database and both devices? (Love Balance will stay completely untouched)')) return;
+                        setStealthMessages([]);
+                        setUnseenAnchorMsgId(null);
+                        unseenAnchorRef.current = null;
+                        try { localStorage.removeItem('stealth_messages_cache'); } catch (e) {}
+                        if (socketRef.current && socketRef.current.connected) {
+                          socketRef.current.emit('clear_chat_messages', { room: GLOBAL_ROOM });
+                        }
+                        fetch(`${BACKEND_URL}/api/chat/clear`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ room: GLOBAL_ROOM })
+                        }).catch(() => {});
                       }}
                       className="w-full text-left px-4 py-2 hover:bg-white/10 text-rose-400 transition-colors"
                     >
@@ -9095,6 +9134,7 @@ export default function App() {
           {/* CHAT MESSAGES BODY - IOS LIQUID GLASS CHAT BUBBLES */}
           <div 
             ref={wpChatScrollRef}
+            onScroll={handleWpScroll}
             onClick={() => { setShowWpMenu(false); setActiveReactionMsgId(null); }}
             style={{ overflowAnchor: 'none' }}
             className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 bg-transparent relative z-10"
@@ -9422,6 +9462,21 @@ export default function App() {
               <button onClick={() => setReplyTarget(null)} className="text-gray-400 hover:text-white cursor-pointer"><X size={15} /></button>
             </div>
           )}
+
+          {/* BOTTOM-RIGHT SCROLL TO BOTTOM DOWN ARROW (ONLY SCROLLS WHEN CLICKED) */}
+          <button
+            type="button"
+            onClick={scrollWpToBottom}
+            title="Scroll down to bottom"
+            aria-label="Scroll down to bottom"
+            className={`absolute bottom-[74px] right-4 z-30 w-9 h-9 rounded-full backdrop-blur-xl border flex items-center justify-center shadow-lg transition-all cursor-pointer active:scale-90 ${
+              showWpScrollDown
+                ? 'bg-emerald-500/90 hover:bg-emerald-400 border-emerald-300/60 text-white shadow-[0_0_16px_rgba(16,185,129,0.55)] opacity-100 scale-100'
+                : 'bg-black/55 hover:bg-black/80 border-white/15 text-gray-300 hover:text-white opacity-60 hover:opacity-100 scale-95'
+            }`}
+          >
+            <ArrowDown size={17} strokeWidth={2.5} />
+          </button>
 
           {/* WHATSAPP BOTTOM INPUT BAR & VOICE NOTE RECORDER */}
           {isRecordingVoiceNote ? (
@@ -10509,7 +10564,7 @@ export default function App() {
                     </div>
                     <br />
 
-                    <div className="border-y border-[#2a2a2a] py-2.5 my-2 bg-[#121212]/80 rounded-xl px-2.5 md:px-3.5">
+                    <div className="relative border-y border-[#2a2a2a] py-2.5 my-2 bg-[#121212]/80 rounded-xl px-2.5 md:px-3.5">
                       <div className="text-[#6a9955] mb-1.5 flex items-center justify-between flex-wrap gap-2 text-xs">
                         <span className="flex items-center gap-2">
                           <span>{`# Active Schema Stream (Identity: ${role === 'user' ? 'A' : 'H'})`}</span>
@@ -10529,6 +10584,7 @@ export default function App() {
 
                       <div 
                         ref={streamContainerRef}
+                        onScroll={handleStreamScroll}
                         style={{ overflowAnchor: 'none' }}
                         className="space-y-1 max-h-60 sm:max-h-64 overflow-y-auto pr-1 scrollbar-none flex flex-col"
                       >
@@ -10763,6 +10819,19 @@ export default function App() {
                         )}
                         <div ref={messageEndRef} />
                       </div>
+                      <button
+                        type="button"
+                        onClick={scrollStreamToBottom}
+                        title="Scroll down to bottom"
+                        aria-label="Scroll down to bottom"
+                        className={`absolute bottom-2.5 right-2.5 z-20 w-7 h-7 rounded-full border flex items-center justify-center shadow-md transition-all cursor-pointer active:scale-90 ${
+                          showStreamScrollDown
+                            ? 'bg-emerald-500/90 hover:bg-emerald-400 border-emerald-300/60 text-white shadow-[0_0_12px_rgba(16,185,129,0.5)] opacity-100'
+                            : 'bg-[#222222]/90 hover:bg-[#2f2f2f] border-[#404040] text-gray-300 hover:text-white opacity-75 hover:opacity-100'
+                        }`}
+                      >
+                        <ArrowDown size={14} strokeWidth={2.5} />
+                      </button>
                     </div>
 
                     <div><span className="text-[#9cdcfe]">numbers</span> = <span className="text-[#dcdcaa]">generate_random_data</span>(<span className="text-[#b5cea8]">20</span>)</div>
